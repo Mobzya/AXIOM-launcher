@@ -13,7 +13,11 @@ internal data class ObservatorySnapshot(
     val life:CivilizationSimulation.Snapshot,val quantum:QuantumExperiment.Snapshot,
     val episode:CosmicEpisode,val radiation:Map<Int,Float>,val doseSerial:Int,val exposed:Set<Int>,
     val history:List<String>,val escapedMass:Double,val escapedHeat:Double,
-    val gravity:Float,val learner:GravityLearner.Snapshot,val stellarFuel:Map<Int,Double>
+    val gravity:Float,val learner:GravityLearner.Snapshot,val stellarFuel:Map<Int,Double>,
+    val randomState:Long=seed,val lifeState:Long=seed+725,val quantumState:Long=seed+251,
+    val waves:Int=0,val waveAt:Float=0f,val nextCausal:Float=elapsed+1f,
+    val compactMergers:List<CompactMerger> = emptyList(),val mergerCount:Int=0,
+    val accretion:Map<Int,Float> = emptyMap()
 )
 internal object ObservatoryCodec {
     private const val MAGIC=0x41584f32
@@ -21,7 +25,7 @@ internal object ObservatoryCodec {
     fun encode(s:ObservatorySnapshot):ByteArray {
         val bytes=ByteArrayOutputStream()
         DataOutputStream(bytes).use { o -> with(o) {
-            writeInt(MAGIC);writeInt(1);writeUTF(s.id);writeLong(s.seed)
+            writeInt(MAGIC);writeInt(2);writeUTF(s.id);writeLong(s.seed)
             writeFloat(s.elapsed);writeFloat(s.speed);writeInt(s.nextBody);writeInt(s.eventSerial)
             val p=s.particles
             writeInt(p.heat.size);p.values.forEach { writeFloat(it) };p.heat.forEach { writeDouble(it) };p.metadata.forEach { writeInt(it) }
@@ -58,6 +62,10 @@ internal object ObservatoryCodec {
             writeDouble(s.escapedMass);writeDouble(s.escapedHeat);writeFloat(s.gravity)
             val g=s.learner;writeDouble(g.xx);writeDouble(g.xy);writeDouble(g.errors);writeDouble(g.signals);writeInt(g.count)
             writeInt(s.stellarFuel.size);s.stellarFuel.toSortedMap().forEach { (k,v)->writeInt(k);writeDouble(v) }
+            writeInt(p.nextId);writeLong(s.randomState);writeLong(s.lifeState);writeLong(s.quantumState)
+            writeInt(s.waves);writeFloat(s.waveAt);writeFloat(s.nextCausal);writeInt(s.mergerCount)
+            writeInt(s.compactMergers.size);for(m in s.compactMergers){writeFloat(m.x);writeFloat(m.y);writeFloat(m.mass);writeDouble(m.releasedEnergy);writeFloat(m.age);writeFloat(m.duration)}
+            writeInt(s.accretion.size);s.accretion.toSortedMap().forEach{(k,v)->writeInt(k);writeFloat(v)}
         } }
         val payload=bytes.toByteArray();require(payload.size<LIMIT)
         return ByteArrayOutputStream().also { b->DataOutputStream(b).use {it.writeLong(CRC32().apply {update(payload)}.value);it.write(payload)} }.toByteArray()
@@ -66,7 +74,7 @@ internal object ObservatoryCodec {
         require(bytes.size in 24..LIMIT)
         return DataInputStream(ByteArrayInputStream(bytes)).use { i -> with(i) {
             require(readLong()==CRC32().apply {update(bytes,8,bytes.size-8)}.value)
-            require(readInt()==MAGIC && readInt()==1)
+            require(readInt()==MAGIC);val version=readInt();require(version in 1..2)
             fun count(max:Int)=readInt().also {require(it in 0..max)}
             fun f()=readFloat().also {require(it.isFinite())}
             fun d()=readDouble().also {require(it.isFinite())}
@@ -103,8 +111,16 @@ internal object ObservatoryCodec {
             val lost=pos();val lostHeat=pos();val gravity=f()
             val learner=GravityLearner.Snapshot(d(),d(),pos(),pos(),readInt())
             val fuel=buildMap {repeat(count(4800)){put(readInt(),pos())}}
-            require(available()==0)
-            ObservatorySnapshot(id,seed,elapsed,speed,next,serial,p,bodies,life,q,e,dose,ds,exposed,events,lost,lostHeat,gravity,learner,fuel)
+            val old=ObservatorySnapshot(id,seed,elapsed,speed,next,serial,p,bodies,life,q,e,dose,ds,exposed,events,lost,lostHeat,gravity,learner,fuel)
+            val result=if(version==1)old else {
+                val nextGrain=readInt().also{require(it>=0)}
+                val random=readLong();val lifeRng=readLong();val quantumRng=readLong()
+                val waves=count(32);val waveAt=f();val causal=f();val mergers=count(Int.MAX_VALUE)
+                val compact=List(count(4)){CompactMerger(f(),f(),f(),pos(),f(),f())}
+                val accretion=buildMap{repeat(count(4800)){put(readInt(),f())}}
+                old.copy(particles=p.copy(nextId=nextGrain),randomState=random,lifeState=lifeRng,quantumState=quantumRng,waves=waves,waveAt=waveAt,nextCausal=causal,compactMergers=compact,mergerCount=mergers,accretion=accretion)
+            }
+            require(available()==0);result
         } }
     }
 }

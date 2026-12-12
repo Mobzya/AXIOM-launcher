@@ -43,7 +43,7 @@ internal fun LivingWorld.insertRecipe(recipe:BodyRecipe, x:Double,y:Double,
     val count=n-rings
     val ringMass=if(rings>0) mass*recipe.ringFraction else 0.0
     val m=(mass-ringMass)/count
-    val radius=(.0055*sqrt(count)*recipe.scale*max(1.0,sqrt(m/.018))).coerceIn(.014,.22)
+    val radius=(.0055*sqrt(count.toDouble())*recipe.scale*max(1.0,sqrt(m/.018))).coerceIn(.014,.22)
     val reach=radius*if(rings>0) 2.7 else 1.0
     require(packets.none { hypot(it.x-x,it.y-y)<it.radius+reach }) { "Объект пересекается с существующей материей" }
     val owner=nextBody++

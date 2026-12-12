@@ -270,6 +270,14 @@ internal class UniverseSession(dir: File) {
         archives = store.catalog()
     }
 
+    fun createRecipe(recipe:BodyRecipe,x:Float,y:Float,mass:Float,style:LaunchStyle) = command {
+        val before=energy()
+        val count=w.insertRecipe(recipe,x.toDouble(),y.toDouble(),mass.toDouble(),style)
+        engine=Dynamics(w)
+        w.work+=energy()-before
+        w.record("Внешнее создание · ${recipe.title} · $count пак.")
+        rememberTick();dirty=true;save()
+    }
     fun createCompact(nature:CelestialNature,x:Float,y:Float,mass:Float,velocity:Float) = command {
         require(nature in listOf(CelestialNature.BLACK_HOLE,CelestialNature.NEUTRON_STAR,CelestialNature.WHITE_DWARF))
         require(mass.isFinite() && mass in .6f..5f && w.packets.sumOf { it.mass }+mass<=50 && w.packets.size<4800 && w.nextPacket<16_000_000)

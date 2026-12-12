@@ -162,7 +162,7 @@ internal class CosmicWorld(
         val old = frame.current
         val now = System.nanoTime()
         val gap = now - frame.committedAtNanos
-        val smooth = !discontinuity && old.isNotEmpty() && gap in 1L..125_000_000L
+        val smooth = !discontinuity && old.isNotEmpty() && gap in 1L..250_000_000L
         val previousOffsets = if (smooth && !sameParticles) grainOffsetsById(oldIds, publishedIds) else null
         val interval = if (smooth) gap.coerceAtLeast(8_333_333L) else 0L
         if(civilization.ships!=shipFrames.current) {
@@ -398,6 +398,7 @@ internal class CosmicWorld(
     @Synchronized
     fun updateViewport(width:Float,height:Float,x:Float=0f,y:Float=0f,density:Float=1f) {
         if(width<=0 || height<=0 || !width.isFinite() || !height.isFinite())return
+        if(viewportReady && viewport.width==width && viewport.height==height && rootX==x && rootY==y && displayDensity==density)return
         viewport=UniverseViewport(width,height);viewportReady=true;rootX=x;rootY=y
         displayDensity=density.coerceIn(.5f,8f);alignClock()
     }
@@ -560,7 +561,7 @@ internal class CosmicWorld(
         sand.updateMode(matterMode)
         sand.configureGravity(gravity)
         bodies.forEach { body ->
-            sand.seed(body, if(continuous) (if(matterMode==MatterMode.DETAILED) 220 else 95) else presetGrainCount(preset, body, matterMode))
+            sand.seed(body, if(continuous) (if(matterMode==MatterMode.DETAILED) 160 else 75) else presetGrainCount(preset, body, matterMode))
         }
         if(!continuous) when (preset) {
             CosmicPreset.SATURN_RINGS -> sand.seedOrbitalDisk(
@@ -607,7 +608,7 @@ internal class CosmicWorld(
         if(continuous) {
             // Primordial free debris: physical mass participates in gravity.
             val rng=Random(worldSeed xor 0x53A4L)
-            val n=min(160,matterMode.maxParticles-sand.grains.size)
+            val n=min(100,(matterMode.maxParticles-sand.grains.size).coerceAtLeast(0))
             repeat(n) { i ->
                 val angle=rng.nextDouble()*2*PI;val rad=rng.nextDouble(.12,.43)
                 val x=(.5+rad*cos(angle)).toFloat();val y=(.5+rad*sin(angle)).toFloat()
@@ -625,7 +626,7 @@ internal class CosmicWorld(
                 radiationDose,if(preset==CosmicPreset.ASTEROID_CORRIDOR)1 else 2)
             civilization=ecosystem.reading
         }
-        observeWorld(.12f)
+        observeWorld(if(continuous).4f else .12f)
     }
 
     /** Changing a scene resets ONLY the little toy cosmos, never launcher
@@ -643,7 +644,7 @@ internal class CosmicWorld(
                 val saved=store!!.open()
                 if(saved!=null)restoreWorld(saved) else saveWorld()
             } catch(e:Exception) {canSave=false;saveMessage="Не удалось открыть сохранение: ${e.message}. Старый файл не изменён."}
-            archiveIds=emptyList()
+            archiveIds=store!!.archiveIds().filter{it!=worldId}
         }
     }
     @Synchronized
@@ -1514,7 +1515,7 @@ internal class CosmicWorld(
         if(!canSave)return false
         return try {
             disk.save(ObservatorySnapshot(worldId,worldSeed,elapsed,timeScale,idSequence,eventSerial,sand.snapshot(),bodies,ecosystem.snapshot(),quantum.snapshot(),episode,radiationDose.toMap(),doseSerial,exposedBodies.toSet(),eventHistory,escapedMass,escapedHeat,gravity,learner.snapshot(),stellarFuel.toMap(),worldRandom.state,lifeRandom.state,quantumRandom.state,meteorWaves,nextMeteorWave,nextCausalCheck,compactMergers,compactMergerCount,accretionLight,thermalFronts,discovery.state))
-            archiveIds=emptyList();saveMessage="Мир сохранён";true
+            archiveIds=disk.archiveIds().filter{it!=worldId};saveMessage="Мир сохранён";true
         } catch(e:Exception){saveMessage="Ошибка сохранения: ${e.message}";false}
     }
     private fun restoreWorld(s:ObservatorySnapshot) {
@@ -1526,7 +1527,7 @@ internal class CosmicWorld(
         stellarFuel.clear();stellarFuel.putAll(s.stellarFuel);nextCausalCheck=s.nextCausal
         worldRandom.state=s.randomState;lifeRandom.state=s.lifeState;quantumRandom.state=s.quantumState
         meteorWaves=s.waves;nextMeteorWave=s.waveAt;compactMergers=s.compactMergers;compactMergerCount=s.mergerCount;accretionLight=s.accretion;thermalFronts=s.fronts;discovery.restore(s.discovery);discoveries=discovery.state;habitats=discovery.sample(bodies,sand.grains,radiationDose)
-        accumulator=0.0;observationBefore=emptyList();trails=emptyMap();clearReplay();publishGrains(discontinuity=true);observeWorld(.12f);sceneRevision++
+        accumulator=0.0;observationBefore=emptyList();trails=emptyMap();clearReplay();publishGrains(discontinuity=true);observeWorld(if(continuous).4f else .12f);sceneRevision++
     }
     @Synchronized fun branchWorld() {
         if(!saveWorld())return

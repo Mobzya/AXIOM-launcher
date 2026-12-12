@@ -17,15 +17,17 @@ internal fun LivingWorld.civilizationBodies(): List<CelestialBody> =
         val r=group.maxOf { hypot(it.x-cx,it.y-cy)+it.radius }
         val material=group.filter { it.phase<2 }.groupBy { it.species }
             .maxByOrNull { (_,items)->items.sumOf { it.mass } }?.key ?: MatterMaterial.HYDROGEN
+        val core=group.firstOrNull { it.isCompact }
         val stellar=when {
+            core!=null -> StellarClass.STAR
             gas>.65 && t>2500 && m>.5 -> StellarClass.STAR
             gas>.65 -> StellarClass.CLOUD
             else -> StellarClass.PLANET
         }
-        val nature=if(stellar==StellarClass.PLANET && m<.10) CelestialNature.ASTEROID else CelestialNature.ORDINARY
+        val nature=core?.compact ?: if(stellar==StellarClass.PLANET && m<.10) CelestialNature.ASTEROID else CelestialNature.ORDINARY
         val base=CelestialBody(id,2,m.toFloat(),1f,cx.toFloat(),cy.toFloat(),vx.toFloat(),vy.toFloat(),
             material=material,temperature=t.toFloat(),stellarClass=stellar,nature=nature,
-            spinAngularMomentum=group.sumOf { it.mass*((it.x-cx)*(it.vy-vy)-(it.y-cy)*(it.vx-vx)) })
+            spinAngularMomentum=group.sumOf { it.intrinsicSpin+it.mass*((it.x-cx)*(it.vy-vy)-(it.y-cy)*(it.vx-vx)) })
         base.copy(sizeFactor=(r/structureRadius(base)).toFloat().coerceIn(.1f,30f))
     }.sortedBy { it.id }
 

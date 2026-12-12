@@ -100,6 +100,11 @@ internal fun BoxScope.UniverseControlPanel(world: UniverseSession,cam: Camera,cl
                             Action("В центр") { cam.reset() }
                             Action("Ореолы",cam.glow) { cam.glow = !cam.glow }
                         }
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            Action("Следы",cam.trails) { cam.trails=!cam.trails }
+                            Action("Скорости",cam.vectors) { cam.vectors=!cam.vectors }
+                            Action("Меньше движения",cam.reducedMotion) { cam.reducedMotion=!cam.reducedMotion }
+                        }
                         Text("Пакетов ${s.count} · тел ${s.bodies} · M %.4f\nΔE %.3g · L %.3g · излучено %.3g".format(
                             s.mass,s.balance,s.angular,s.radiated),color=AX_WHITE,fontSize=12.sp)
                         var selected by remember { mutableIntStateOf(-1) }

@@ -15,7 +15,7 @@ internal object Checkpoint {
     const val LIMIT = 1024*1024
     fun encode(w: LivingWorld): ByteArray {
         val data = binary {
-            writeInt(4) // schema
+            writeInt(5) // schema
             writeInt(1) // engine
             writeInt(1) // genesis
             writeUTF(w.id)
@@ -59,6 +59,7 @@ internal object Checkpoint {
             for((id,source) in radiation.sources.toSortedMap()) { writeInt(id);source.forEach { writeDouble(it) } }
             writeInt(radiation.doses.size)
             for((id,dose) in radiation.doses.toSortedMap()) { writeInt(id);writeFloat(dose) }
+            writeBoolean(w.lifeConfig.colonization);writeBoolean(w.lifeConfig.defense);writeBoolean(w.lifeConfig.routes);writeFloat(w.lifeConfig.pace);writeBoolean(w.lifeLearning)
         }
         return binary { writeLong(checksum(data)); write(data) }
     }
@@ -68,7 +69,7 @@ internal object Checkpoint {
         return DataInputStream(bytes.inputStream()).run {
             require(readLong() == checksum(bytes.copyOfRange(8,bytes.size))) { "Ошибка CRC" }
             val schema=readInt()
-            if (schema !in 1..4 || readInt()!=1 || readInt()!=1) throw UnknownFormat()
+            if (schema !in 1..5 || readInt()!=1 || readInt()!=1) throw UnknownFormat()
             val id = readUTF().also { require(UUID.fromString(it).toString()==it) }
             val w = LivingWorld(readLong(),ArrayList(),if (copy) UUID.randomUUID().toString() else id,readLong())
             w.saved = readLong()
@@ -112,6 +113,10 @@ internal object Checkpoint {
                 val doses=buildMap { repeat(readInt().also { require(it in 0..4800) }) { put(sourceId(),readFloat().also { require(it in 0f..5f) }) } }
                 require(pulses.sumOf { it.energy }+sources.values.sumOf { it[0] }<=w.emitted+1e-8)
                 w.radiation.restore(RadiationTransport.Snapshot(pulses,sources,doses))
+            }
+            if(schema>=5) {
+                w.lifeConfig=CivilizationConfig(colonization=readBoolean(),defense=readBoolean(),routes=readBoolean(),pace=readFloat().also { require(it in .5f..3f) })
+                w.lifeLearning=readBoolean()
             }
             require(available()==0)
             w

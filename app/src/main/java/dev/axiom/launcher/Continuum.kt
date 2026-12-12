@@ -14,6 +14,10 @@ private val Packet.cv get() = when {
 
 // Specific enthalpy in model units. Two plateaus reserve latent heat.
 internal fun Packet.properties() {
+    if(isCompact) {
+        radius=compactRadius();temperature=heat/(mass*.000001)
+        phase=3;return
+    }
     val capacity = cv
     val melt = when { aqueous -> 160.0; species.gas -> 0.0; else -> 750.0 }
     val boil = when {
@@ -53,7 +57,7 @@ internal fun react(h: Packet,o: Packet,dt: Double) {
     if (h.species!=HYDROGEN || o.species!=OXYGEN) return
     val activation = ((h.temperature+o.temperature)*.5-180)/300
     if (activation<=0) return
-    val consumed = min(h.mass-h.water,(o.mass-o.water)/8)*min(1.0,activation*dt*4)
+    val consumed = max(0.0,min(h.mass-h.water-h.fused,(o.mass-o.water)/8))*min(1.0,activation*dt*4)
     h.water += consumed
     o.water += consumed*8
     h.heat += consumed*.001
@@ -69,6 +73,7 @@ internal class Continuum(val w: LivingWorld, val grid: Neighbors) {
         grid.build()
         for (a in p) a.density = a.mass*norm
         grid.pairs { i,j,_,_,r2 ->
+            if(p[i].isCompact || p[j].isCompact) return@pairs
             val t = 1-r2/h2
             val weight = norm*t*t*t
             p[i].density += p[j].mass*weight
@@ -104,6 +109,7 @@ internal class Continuum(val w: LivingWorld, val grid: Neighbors) {
             grid.pairs { i,j,dx,dy,r2 ->
                 val a = p[i]
                 val b = p[j]
+                if(a.isCompact || b.isCompact) return@pairs
                 val r = sqrt(r2)
                 val nx = if (r==.0) 1.0 else dx/r
                 val ny = if (r==.0) .0 else dy/r

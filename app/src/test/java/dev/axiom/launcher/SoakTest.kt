@@ -24,10 +24,8 @@ class SoakTest {
             val w = genesis(seed,n)
             val d = Dynamics(w)
             val p = w.packets
-            fun energy() = d.gravity.potential+p.sumOf {
-                .5*it.mass*(it.vx*it.vx+it.vy*it.vy)+it.heat-it.water*.001
-            }+w.emitted
-            fun spin() = p.sumOf { it.mass*(it.x*it.vy-it.y*it.vx) }
+            fun energy() = w.mechanicalEnergy(d.gravity.potential)+w.emitted-w.work
+            fun spin() = w.angularMomentum()
             val initial = energy()
             val start = spin()
             val rho = p.maxOf { it.density }

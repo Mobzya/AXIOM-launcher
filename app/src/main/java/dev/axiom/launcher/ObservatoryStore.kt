@@ -25,7 +25,7 @@ internal object ObservatoryCodec {
     fun encode(s:ObservatorySnapshot):ByteArray {
         val bytes=ByteArrayOutputStream()
         DataOutputStream(bytes).use { o -> with(o) {
-            writeInt(MAGIC);writeInt(5);writeUTF(s.id);writeLong(s.seed)
+            writeInt(MAGIC);writeInt(6);writeUTF(s.id);writeLong(s.seed)
             writeFloat(s.elapsed);writeFloat(s.speed);writeInt(s.nextBody);writeInt(s.eventSerial)
             val p=s.particles
             writeInt(p.heat.size);p.values.forEach { writeFloat(it) };p.heat.forEach { writeDouble(it) };p.metadata.forEach { writeInt(it) }
@@ -80,7 +80,7 @@ internal object ObservatoryCodec {
         require(bytes.size in 24..LIMIT)
         return DataInputStream(ByteArrayInputStream(bytes)).use { i -> with(i) {
             require(readLong()==CRC32().apply {update(bytes,8,bytes.size-8)}.value)
-            require(readInt()==MAGIC);val version=readInt();require(version in 1..5)
+            require(readInt()==MAGIC);val version=readInt();require(version in 1..6)
             fun count(max:Int)=readInt().also {require(it in 0..max)}
             fun f()=readFloat().also {require(it.isFinite())}
             fun d()=readDouble().also {require(it.isFinite())}
@@ -125,8 +125,9 @@ internal object ObservatoryCodec {
                 val compact=List(count(4)){CompactMerger(f(),f(),f(),pos(),f(),f())}
                 val accretion=buildMap{repeat(count(4800)){put(readInt(),f())}}
                 val fronts=if(version>=3)List(count(4)){ThermalFront(f(),f(),f(),pos())} else emptyList()
-                val mixtures=if(version>=4)buildMap{repeat(count(n)){val key=readInt();val c=DoubleArray(3){pos()};require(kotlin.math.abs(c.sum()-1)<1e-6);put(key,c)}} else emptyMap()
-                require(mixtures.keys.all{key->(0 until n).any{meta[it*3]==key}})
+                val mixtures=if(version>=4)buildMap{repeat(count(n)){val key=readInt();val c=DoubleArray(if(version>=6)MixtureChemistry.size else 3){pos()}.copyOf(MixtureChemistry.size);require(kotlin.math.abs(c.sum()-1)<1e-6);put(key,c)}} else emptyMap()
+                val grainIds=(0 until n).mapTo(HashSet()){meta[it*3]}
+                require(mixtures.keys.all{it in grainIds})
                 val discovery=if(version>=5){
                     val nextProbe=count(Int.MAX_VALUE);val lostProbes=count(Int.MAX_VALUE);val clock=f();val cooldown=f()
                     val bios=List(count(64)){Biosphere(readInt(),pos(),pos(),pos(),pos(),count(Int.MAX_VALUE))}

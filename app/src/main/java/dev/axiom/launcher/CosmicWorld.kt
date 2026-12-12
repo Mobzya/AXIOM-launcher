@@ -131,7 +131,7 @@ internal class CosmicWorld(
     // The old cosmetic/bonded matter field remains for older API compatibility.
     // Only sand is integrated and rendered by the active cosmic simulation.
     val matter = MatterField(Random(seed + 109))
-    val sand = AstronomicalUniverse()
+    val sand = AstronomicalUniverse().apply { continuumPhysics=continuous }
     // A single immutable snapshot avoids torn old/current reads on the UI.
     // The UI can draw at the native refresh rate while physics runs at a
     // bounded 30/60 Hz on a separate worker.
@@ -572,6 +572,18 @@ internal class CosmicWorld(
                 gravity = gravity, spiral = true, totalMass = .18f)
             else -> Unit
         }
+        if(continuous) {
+            // Primordial free debris: physical mass participates in gravity.
+            val rng=Random(worldSeed xor 0x53A4L)
+            val n=min(160,matterMode.maxParticles-sand.grains.size)
+            repeat(n) { i ->
+                val angle=rng.nextDouble()*2*PI;val rad=rng.nextDouble(.12,.43)
+                val x=(.5+rad*cos(angle)).toFloat();val y=(.5+rad*sin(angle)).toFloat()
+                val v=rng.nextDouble(.002,.012);val m=.002f
+                val material=listOf(MatterMaterial.HYDROGEN,MatterMaterial.ROCK,MatterMaterial.ICE,MatterMaterial.IRON)[i%4]
+                sand.grains.add(SandGrain(sand.nextGrainId(),x,y,(-sin(angle)*v).toFloat(),(cos(angle)*v).toFloat(),m,m*.00025,material))
+            }
+        }
         previousBodies = bodies
         publishGrains(discontinuity = true)
         if(!continuous && civilizationConfig.mode!=LifeMode.OFF &&
@@ -626,7 +638,7 @@ internal class CosmicWorld(
                 val drift=rng.nextDouble(.006,.018)
                 CelestialBody(i+1,2,m,1f,x,y,(-sin(angle)*drift).toFloat(),(cos(angle)*drift).toFloat(),
                     lifetime=3600f,material=if(hot) MatterMaterial.HYDROGEN else listOf(MatterMaterial.ROCK,MatterMaterial.ICE,MatterMaterial.IRON,MatterMaterial.SILICATE)[i%4],
-                    temperature=if(hot)rng.nextInt(2800,4700).toFloat() else rng.nextInt(170,390).toFloat(),stellarClass=if(hot)StellarClass.STAR else StellarClass.CLOUD)
+                    temperature=if(hot)rng.nextInt(2800,4700).toFloat() else rng.nextInt(170,390).toFloat(),stellarClass=if(hot)StellarClass.STAR else if(i%3==0)StellarClass.CLOUD else StellarClass.PLANET)
             }
         }
         if (preset != CosmicPreset.DEEP_SPACE) return presetBodies(preset,gravity)
@@ -671,8 +683,9 @@ internal class CosmicWorld(
             else -> StellarClass.PLANET
         }
         val core = bodies.maxByOrNull { it.mass }
-        val x = px.coerceIn(.06f,.94f)
-        val y = py.coerceIn(.06f,.94f)
+        val bounds=if(continuous && viewportReady)viewport.screenBounds(0f) else SpaceBounds()
+        val x = px.coerceIn(bounds.left+.06f,bounds.right-.06f)
+        val y = py.coerceIn(bounds.top+.06f,bounds.bottom-.06f)
         val dx = x - (core?.x ?: .5f)
         val dy = y - (core?.y ?: .5f)
         val separation = hypot(dx, dy)
@@ -1179,7 +1192,7 @@ internal class CosmicWorld(
 
     @Synchronized
     fun disturb(x: Float, y: Float) {
-        val bounds = if (wallsEnabled) {
+        val bounds = if (wallsEnabled || continuous) {
             viewport.screenBounds()
         } else {
             SpaceBounds()
@@ -1445,10 +1458,15 @@ internal class CosmicWorld(
                 stellarFuel[body.id]=fuel-used
                 // Fuel is an explicit effective reservoir: record heat added to the existing grains.
                 if(used>0)for(p in group)p.heat+=used*.003*p.mass/body.mass
-                if(fuel>0 && fuel-used<=0 && episode.kind==CosmicEventKind.QUIET) {
-                    eventSerial++
-                    episode=CosmicEpisode(CosmicEventKind.SUPERNOVA,0f,16f,body.x,body.y,eventSerial,CosmicEventIntensity.MAJOR,0f,body.id)
-                    eventHistory=(eventHistory+"Сверхновая №${body.id}: исчерпано топливо").takeLast(10)
+                if(fuel-used<=0 && episode.kind==CosmicEventKind.QUIET) {
+                    val heat=group.sumOf {it.heat}
+                    val ejected=heat*.35
+                    if(sand.disruptBody(body.id,ejected)) {
+                        group.forEach {it.heat*=.65}
+                        eventHistory=(eventHistory+"Смерть звезды №${body.id}: исчерпано топливо").takeLast(10)
+                        stellarFuel.remove(body.id)
+                        return@map body.copy(stellarClass=StellarClass.CLOUD)
+                    }
                 }
             }
             body.copy(stellarClass=type)

@@ -195,6 +195,22 @@ internal class AstronomicalUniverse {
         return out
     }
 
+    fun temperatures():FloatArray=FloatArray(grains.size) { i -> val p=grains[i];(p.heat/(p.mass*.000001)).toFloat().coerceIn(0f,30000f) }
+
+    /** Open boundary: remove only grains whose whole disc has crossed the fixed viewport. */
+    fun escape(bounds:SpaceBounds):Pair<Double,Double> {
+        var mass=0.0;var heat=0.0
+        val iter=grains.iterator()
+        while(iter.hasNext()) {
+            val p=iter.next();val radius=p.collisionRadius.toFloat()
+            if(p.x+radius<bounds.left || p.x-radius>bounds.right || p.y+radius<bounds.top || p.y-radius>bounds.bottom) {
+                mass+=p.mass;heat+=p.heat;iter.remove()
+            }
+        }
+        if(mass>0)buildCenters()
+        return mass to heat
+    }
+
     fun clear() {
         grains.clear()
         centralRadius.clear()

@@ -190,13 +190,13 @@ internal fun CosmicEnvironment(
         }
     }
 
-    val atmosphere = when (if(world.continuous)world.appearancePreset else world.preset) {
+    val atmosphere = if(world.continuous) AxiomColors.appearanceTint(world.appearancePreset) else when (world.preset) {
         CosmicPreset.COLD_NURSERY, CosmicPreset.NEBULA_CROSSING, CosmicPreset.FROZEN_OCEANS -> Color(0xff557e9f)
         CosmicPreset.BLUE_NEBULA -> Color(0xff526eba)
         CosmicPreset.GALACTIC_NUCLEUS, CosmicPreset.GALAXY_PASSAGE,
         CosmicPreset.BLACK_HOLE_NURSERY, CosmicPreset.ROCHE_PASSAGE -> Color(0xff8062ad)
         CosmicPreset.COLLISION_LAB, CosmicPreset.OCEAN_IMPACT, CosmicPreset.GIANT_GRAZE -> Color(0xffa56a4f)
-        else -> if(world.continuous && world.appearancePreset!=CosmicPreset.DEEP_SPACE) Color(0xff657b9b) else Color.Transparent
+        else -> Color.Transparent
     }
     val skyModifier = if (atmosphere == Color.Transparent) modifier else {
         modifier.drawWithCache {

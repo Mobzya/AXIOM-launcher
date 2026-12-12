@@ -101,7 +101,7 @@ internal fun CosmicEnvironment(
         }
     }
     val materials = MatterMaterial.entries
-    val heatLevels=8
+    val heatLevels=4
     val bins=materials.size*heatLevels
     val counts = remember { IntArray(bins) }
     val offsets = remember { IntArray(bins) }
@@ -138,8 +138,8 @@ internal fun CosmicEnvironment(
         List(bins) { index ->
             val material=materials[index/heatLevels];val heat=index%heatLevels
             val c=material.argb
-            val ramp=intArrayOf(0xff7099c6.toInt(),0xffa4b9d1.toInt(),0xffe6a36f.toInt(),0xfff27c50.toInt(),0xffffac65.toInt(),0xffffd6a0.toInt(),0xfffff1d7.toInt(),0xffb7d4ff.toInt())
-            val t=if(heat<=1) .14f else .38f+heat*.075f
+            val ramp=intArrayOf(0xff91abc8.toInt(),0xffe6a36f.toInt(),0xffffb16d.toInt(),0xffc7dcff.toInt())
+            val t=if(heat==0) .14f else .28f+heat*.15f
             fun channel(shift:Int):Int {val a=(c ushr shift) and 255;val z=(ramp[heat] ushr shift) and 255;return ((a+(z-a)*t)*(if(lightPalette) .68f else 1f)).toInt().coerceIn(0,255)}
             Paint(Paint.ANTI_ALIAS_FLAG).apply {color=android.graphics.Color.rgb(channel(16),channel(8),channel(0));style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND}
         }
@@ -177,7 +177,7 @@ internal fun CosmicEnvironment(
                     if(cost>22 || constrained){high++;low=0}else if(cost<10){low++;high=0}else{high=0;low=0}
                     if(high>=2){visualTier=(visualTier+1).coerceAtMost(2);high=0}
                     if(low>=5){visualTier=(visualTier-1).coerceAtLeast(0);low=0}
-                    renderPeriod=if(constrained || visualTier==2)66_000_000L else if(visualTier==1)32_000_000L else 16_000_000L
+                    renderPeriod=if(world.reducedMotion)32_000_000L else 0L
                 }
                 if (now - lastDisplay < renderPeriod) continue
                 val frame = world.grainFrames
@@ -190,13 +190,13 @@ internal fun CosmicEnvironment(
         }
     }
 
-    val atmosphere = when (world.preset) {
+    val atmosphere = when (if(world.continuous)world.appearancePreset else world.preset) {
         CosmicPreset.COLD_NURSERY, CosmicPreset.NEBULA_CROSSING, CosmicPreset.FROZEN_OCEANS -> Color(0xff557e9f)
         CosmicPreset.BLUE_NEBULA -> Color(0xff526eba)
         CosmicPreset.GALACTIC_NUCLEUS, CosmicPreset.GALAXY_PASSAGE,
         CosmicPreset.BLACK_HOLE_NURSERY, CosmicPreset.ROCHE_PASSAGE -> Color(0xff8062ad)
         CosmicPreset.COLLISION_LAB, CosmicPreset.OCEAN_IMPACT, CosmicPreset.GIANT_GRAZE -> Color(0xffa56a4f)
-        else -> Color.Transparent
+        else -> if(world.continuous && world.appearancePreset!=CosmicPreset.DEEP_SPACE) Color(0xff657b9b) else Color.Transparent
     }
     val skyModifier = if (atmosphere == Color.Transparent) modifier else {
         modifier.drawWithCache {
@@ -305,7 +305,7 @@ internal fun CosmicEnvironment(
                 val targetTemp=snapshot.temperatures.getOrElse(i/4){300f}
                 val oldTemp=if(hasPrevious)snapshot.previousTemperatures.getOrElse(previous/4){targetTemp} else targetTemp
                 val temp=oldTemp+(targetTemp-oldTemp)*blend
-                val level=when {temp<180->0;temp<400->1;temp<750->2;temp<1300->3;temp<2200->4;temp<4000->5;temp<8000->6;else->7}
+                val level=when {temp<550->0;temp<1800->1;temp<5000->2;else->3}
                 val bin=material*heatLevels+level
                 pointMaterials[visible++] = bin
                 counts[bin] += 2
@@ -331,7 +331,7 @@ internal fun CosmicEnvironment(
             val lightSource = renderedBodies.maxByOrNull {
                 if (it.stellarClass == StellarClass.STAR && it.nature != CelestialNature.BLACK_HOLE) it.mass else -1f
             }?.takeIf { it.stellarClass == StellarClass.STAR }
-            if (!interacting && !lightPalette) {
+            if (!interacting && !lightPalette && visualTier<2) {
                 val luminous = renderedBodies.firstOrNull {
                     it.nature != CelestialNature.BLACK_HOLE &&
                         (it.stellarClass == StellarClass.STAR || it.stellarClass == StellarClass.QUASAR)
@@ -383,7 +383,7 @@ internal fun CosmicEnvironment(
                     radius, coronaPaint)
                 coronaPaint.style = Paint.Style.FILL
             }
-            if (!interacting) for (body in renderedBodies) {
+            if (!interacting && visualTier==0) for (body in renderedBodies) {
                 if (body.stellarClass != StellarClass.PLANET || body.nature != CelestialNature.ORDINARY) continue
                 val radius = structureRadius(body) * unit
                 if (radius < 4.dp.toPx()) continue
@@ -437,8 +437,8 @@ internal fun CosmicEnvironment(
                 val gas=materials[k/heatLevels].gas;val heat=k%heatLevels
                 val packetSize=(radiusSums[k]/(count/2)).coerceIn(.65f,1.55f)
                 val base=(if(gas) 1.6f else 2.15f)*density*packetSize
-                if(!interacting && !reducedPower && visualTier<2 && heat>=3 && (visualTier==0 && frame.size<=7200 || heat>=5)) {
-                    paint.strokeWidth=base*(if(heat>=5)3.5f else 2.2f)
+                if(!interacting && !reducedPower && visualTier==0 && heat>=2 && frame.size<=7200) {
+                    paint.strokeWidth=base*(if(heat>=3)3f else 2.2f)
                     paint.alpha=(dim*(12+heat*3)).toInt().coerceIn(0,255)
                     native.drawPoints(packedPoints,offsets[k],count,paint)
                 }

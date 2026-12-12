@@ -1,5 +1,7 @@
 package dev.axiom.launcher
 
+import kotlinx.coroutines.launch
+
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -54,7 +56,7 @@ internal fun UniverseControlPanel(world: CosmicWorld, onPersist: () -> Unit,
             Column(Modifier.weight(1f)) {
                 Text("Обсерватория",color=AX_WHITE,fontSize=23.sp,
                     fontWeight=FontWeight.Light)
-                Text(world.preset.title, color=AX_GRAY, fontSize=12.sp)
+                Text(if(world.continuous) "Мир · "+world.worldId.take(8) else world.preset.title, color=AX_GRAY, fontSize=12.sp)
             }
             TextButton(onClick=onDismiss) { Text("Готово",color=AX_ACCENT) }
         }
@@ -69,17 +71,18 @@ internal fun UniverseControlPanel(world: CosmicWorld, onPersist: () -> Unit,
             }
         }
         Row(Modifier.padding(horizontal=18.dp,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            listOf("Сцены","Объекты","Жизнь","Наука","Среда").forEachIndexed { index,label ->
+            listOf(if(world.continuous) "Мир" else "Сцены","Объекты","Жизнь","Наука","Среда").forEachIndexed { index,label ->
                 Choice(label,tab==index,Modifier.weight(1f)) { tab=index }
             }
         }
         HorizontalDivider(color=AX_DIVIDER)
         Crossfade(tab,animationSpec=tween(if(world.reducedMotion) 0 else 220),label="observatory pages",
             modifier=Modifier.weight(1f)) { page ->
-            if(page==0)ScenarioPage(world,onScene)
+            if(page==0 && !world.continuous)ScenarioPage(world,onScene)
             else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
                 when(page) {
+                    0 -> PersistentWorldPage(world)
                     1 -> CreationPage(world)
                     2 -> CivilizationPage(world,onPersist)
                     3 -> ObservationPage(world,onLab,onPersist)
@@ -454,8 +457,8 @@ private val manualPhenomena = linkedMapOf(
 @Composable
 private fun EnvironmentPage(world:CosmicWorld,onPersist:()->Unit) {
     SectionIntro("События и среда", "Настрой частоту, движение и вид космоса на домашнем экране.")
-    EventControls(world,onPersist)
-    UniverseCyclePanel(world,onPersist)
+    if(!world.continuous) { EventControls(world,onPersist);UniverseCyclePanel(world,onPersist) }
+    else Text("Природные события следуют из состояния материи. Эксперименты можно запускать вручную в терминале.",color=AX_GRAY,fontSize=12.sp)
     Toggle("Следы орбит","Показывать историю движения тел",world.showTrails) {
         world.configureObservation(trails=it); onPersist()
     }
@@ -471,10 +474,10 @@ private fun EnvironmentPage(world:CosmicWorld,onPersist:()->Unit) {
     Toggle("Обучение на орбитах","Локальная регрессия по движениям тел",world.learningEnabled) {
         world.configureObservation(ml=it); onPersist()
     }
-    Toggle("Отражающие границы","Стены почти у краёв всего экрана, включая область над часами",world.wallsEnabled) {
+    if(!world.continuous) Toggle("Отражающие границы","Стены почти у краёв всего экрана, включая область над часами",world.wallsEnabled) {
         world.updateWalls(it); onPersist()
     }
-    Toggle("Часы — физическая стена","Контур совпадает с видимыми цифрами и обновляется каждую минуту",world.clockWallsEnabled) {
+    if(!world.continuous) Toggle("Часы — физическая стена","Контур совпадает с видимыми цифрами и обновляется каждую минуту",world.clockWallsEnabled) {
         world.configureCosmos(clockWall=it);onPersist()
     }
     Toggle("Тепловой баланс миров","Нагрев от конечного запаса энергии звезды и охлаждение излучением",world.radiativeClimate) {
@@ -482,7 +485,7 @@ private fun EnvironmentPage(world:CosmicWorld,onPersist:()->Unit) {
     }
     Text("Сила притяжения · ${number(world.gravity.toDouble())}×",color=AX_WHITE,fontSize=14.sp)
     Slider(value=world.gravity,onValueChange={world.updateGravity(it);onPersist()},valueRange=.25f..2.2f)
-    Text("Детализация · смена перезапускает сцену",color=AX_GRAY,fontSize=12.sp)
+    Text(if(world.continuous) "Детализация · лимит новых частиц, без сброса" else "Детализация · смена перезапускает сцену",color=AX_GRAY,fontSize=12.sp)
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         Choice("Экономно · 850",world.matterMode==MatterMode.BALANCED,Modifier.weight(1f)) {
             world.updateMatterMode(MatterMode.BALANCED);onPersist()
@@ -496,14 +499,14 @@ private fun EnvironmentPage(world:CosmicWorld,onPersist:()->Unit) {
         world.updateMaximumBodies(it.roundToInt());onPersist()
     },valueRange=12f..64f,steps=51)
     Text("Снижение лимита сохраняет уже существующее вещество.",color=AX_GRAY,fontSize=11.sp)
-    Action("Нагрузочная сцена · 4600 частиц") {world.populateStressScene(4600);onPersist()}
+    if(!world.continuous) Action("Нагрузочная сцена · 4600 частиц") {world.populateStressScene(4600);onPersist()}
     Text("Последний расчёт · ${number(world.physicsCostMs.toDouble(),1)} мс. Частота зависит от нагрузки и телефона.",
         color=AX_GRAY,fontSize=11.sp,lineHeight=17.sp)
     var message by remember { mutableStateOf("") }
     Action("↶  Вернуться на 3 секунды") {
         message=if(world.rewind(3)) "Восстановлено сохранённое состояние" else "Нужно немного истории движения"
     }
-    Action("↺  Начать текущую сцену заново") { world.reset();message="Сцена перезапущена" }
+    if(!world.continuous) Action("↺  Начать текущую сцену заново") { world.reset();message="Сцена перезапущена" }
     if (message.isNotEmpty()) Text(message,color=AX_ACCENT,fontSize=12.sp)
 }
 
@@ -628,4 +631,28 @@ internal fun materialName(material:MatterMaterial):String = when(material) {
     MatterMaterial.IRON -> "железо"
     MatterMaterial.METHANE -> "газовый мир"
     else -> material.name.lowercase(Locale.ROOT)
+}
+
+@Composable
+private fun PersistentWorldPage(world:CosmicWorld) {
+    val scope=androidx.compose.runtime.rememberCoroutineScope()
+    var confirm by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    SectionIntro("Живая вселенная","Фиксированный экран · открытые границы · один мир до ручного перезапуска.")
+    Metric("Возраст мира",number(world.elapsed.toDouble(),1)+" с")
+    Metric("Вещество в кадре",number(world.telemetry.mass,3))
+    Metric("Улетевшая масса",number(world.escapedMass,3))
+    Metric("Тепло улетевшего вещества",number(world.escapedHeat,5))
+    if(!busy) {
+        Action("Сохранить мир") {busy=true;scope.launch {try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){world.saveWorld()}}finally{busy=false}}}
+        Action("Новая вселенная") {confirm=true}
+    }
+    if(confirm) androidx.compose.material3.AlertDialog(onDismissRequest={confirm=false},
+        title={Text("Новая вселенная")},text={Text("Текущий мир сохранится в архиве. Новый мир будет создан из нового начального распределения материи.")},
+        confirmButton={TextButton(onClick={confirm=false;busy=true;scope.launch{try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){world.reset()}}finally{busy=false}}}){Text("Создать")}},
+        dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
+    Text(world.saveMessage,color=AX_GRAY,fontSize=12.sp)
+    Text("Архив миров",color=AX_WHITE,fontSize=15.sp)
+    if(world.archiveIds.isEmpty())Text("Пока пусто",color=AX_GRAY,fontSize=12.sp)
+    if(!busy)for(id in world.archiveIds)Action("Восстановить · "+id.take(12)) {busy=true;scope.launch{try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){world.restoreArchive(id)}}finally{busy=false}}}
 }

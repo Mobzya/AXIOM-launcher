@@ -143,9 +143,16 @@ internal object ObservatoryCodec {
 }
 internal class ObservatoryStore(private val dir:File) {
     private val active=File(dir,"active")
+    private val sequence=java.util.concurrent.atomic.AtomicLong()
+    private var lastWritten=0L
+    fun nextSequence():Long=sequence.incrementAndGet()
     private fun file(id:String):File {require(UUID.fromString(id).toString()==id);return File(dir,"$id.ax27")}
-    @Synchronized fun save(s:ObservatorySnapshot) {
-        check(dir.isDirectory || dir.mkdirs());atomic(file(s.id),ObservatoryCodec.encode(s));atomic(active,s.id.toByteArray())
+    @Synchronized fun save(s:ObservatorySnapshot,order:Long=nextSequence()):Boolean {
+        if(order<lastWritten)return false
+        check(dir.isDirectory || dir.mkdirs())
+        atomic(file(s.id),ObservatoryCodec.encode(s))
+        if(!active.exists() || active.readText()!=s.id)atomic(active,s.id.toByteArray())
+        lastWritten=order;return true
     }
     @Synchronized fun open():ObservatorySnapshot? = if(active.exists()) load(active.readText()) else null
     @Synchronized fun load(id:String):ObservatorySnapshot {val f=file(id);require(f.length() in 24..2_000_000);return ObservatoryCodec.decode(f.readBytes())}

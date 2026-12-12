@@ -276,6 +276,8 @@ internal class CosmicWorld(
     private var learner = GravityLearner()
     private var observationBefore = emptyList<CelestialBody>()
     private var observationTime = 0f
+    var surfaceReadings by mutableStateOf<Map<Int, SurfaceReading>>(emptyMap())
+        private set
     var telemetry by mutableStateOf(UniverseTelemetry())
         private set
     var trails by mutableStateOf<Map<Int, List<OrbitPoint>>>(emptyMap())
@@ -460,6 +462,7 @@ internal class CosmicWorld(
         return true
     }
     private fun resetSystems() {
+        surfaceReadings = emptyMap()
         ecosystem.clear();civilization=CivilizationReading();shipFrames=ShipRenderPair();lifeTimer=0f
         quantum.restore(QuantumExperiment().snapshot());quantumReading=quantum.reading
         radiationDose.clear();doseSerial=-1;exposedBodies.clear()
@@ -1629,14 +1632,19 @@ internal class CosmicWorld(
         // clouds do not need to rebuild the body's Compose State, object
         // ownership and hierarchy at 30Hz. This throttles expensive
         // recompositions without slowing down particle integration.
-        val updateSceneMetadata = physicsFrameNumber % 6L == 0L || sand.clumpCheckDue
-        if (updateSceneMetadata) {
+        if (continuous) {
+            if (physicsFrameNumber % 6L == 0L || sand.formationCheckDue) {
+                previousBodies = prior
+                val current = sand.updateFormation(bodies, maxBodies, ::newBodyId)
+                surfaceReadings = sand.surfaceReadings
+                bodies = sand.summarizeBodies(current)
+            }
+        } else if (physicsFrameNumber % 6L == 0L || sand.clumpCheckDue) {
             previousBodies = prior
-            var current = sand.summarizeBodies(bodies)
+            val current = sand.summarizeBodies(bodies)
             sand.relabelCaptured(current)
             val newborns = sand.discoverClumps(current, maxBodies, ::newBodyId)
-            current = sand.mergeCaptureLabels(current + newborns)
-            bodies = sand.summarizeBodies(current)
+            bodies = sand.summarizeBodies(sand.mergeCaptureLabels(current + newborns))
         }
         if(!continuous){
         replayTimer += h

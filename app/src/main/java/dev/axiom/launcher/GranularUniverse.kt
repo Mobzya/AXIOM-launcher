@@ -40,6 +40,9 @@ internal data class SandGrain(
     val collisionRadius: Double =
         (.00135 * sqrt(mass.coerceAtLeast(.00001f) / .01f))
             .coerceIn(.00042, .0028)
+    private val referenceRadius = .00135 * sqrt(mass.toDouble() / .01)
+    val packingRadius: Double get() = referenceRadius * material.contactRadiusScale
+
     val visualRadius: Float =
         (.75f + sqrt(mass) * 4f).coerceIn(.65f, 1.55f)
 }

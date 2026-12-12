@@ -75,7 +75,7 @@ class StabilityRegressionTest {
             }
             repeat(10){a.step(1f/60,1f)}
             val ms=DoubleArray(40){val t=System.nanoTime();a.step(1f/60,1f);(System.nanoTime()-t)/1e6}.sorted()
-            println("CONTINUUM_STABILITY particles=${a.grains.size} median_ms=${ms[20]} p95_ms=${ms[37]} gravity_ms=${a.lastGravityMs} contacts_ms=${a.lastContactMs}")
+            println("CONTINUUM_STABILITY particles=${a.grains.size} median_ms=${ms[20]} p95_ms=${ms[37]} p99_ms=${ms[39]} gravity_ms=${a.lastGravityMs} contacts_ms=${a.lastContactMs}")
             assertTrue(a.grains.all{it.x.isFinite()&&it.y.isFinite()&&it.vx.isFinite()&&it.vy.isFinite()&&it.heat.isFinite()})
             assertTrue(a.grains.all{hypot(it.vx,it.vy)<3f})
         }

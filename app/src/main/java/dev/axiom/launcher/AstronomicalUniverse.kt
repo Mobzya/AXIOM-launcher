@@ -39,6 +39,11 @@ internal class AstronomicalUniverse {
     // Experimental pressure is not stacked on the stable contact solver by default.
     var fluidEnabled=false
     private val fluidDynamics=FluidDynamics()
+    private val surfaceContacts = SurfaceContacts()
+    private var touchingBodies = emptySet<Pair<Int, Int>>()
+    var surfaceReadings: Map<Int, SurfaceReading> = emptyMap()
+        private set
+    val formationCheckDue: Boolean get() = tick > 0 && tick % 24 == 0
     private var looseMass=0.0;private var looseX=0.0;private var looseY=0.0
     private fun smoothSoft(mass:Double,radius:Double,stiffness:Double,g:Double)=max(max(.008,radius*.85),Math.cbrt(g*mass/stiffness.coerceAtLeast(.3)))
     private fun smoothFactor(dx:Double,dy:Double,soft:Double,gMass:Double):Double {val r2=dx*dx+dy*dy+soft*soft;return gMass/(r2*sqrt(r2))}
@@ -46,8 +51,12 @@ internal class AstronomicalUniverse {
     private var currentGravity=1f
     private val gConstant = OrbitMechanics.G
     private val orbitalSoft2 = OrbitMechanics.SOFTENING * OrbitMechanics.SOFTENING
-    private val contactSize = .0072
-    private val maxContactRange = .0060
+    private var contactSize = .0072
+    private var maxContactRange = .006
+    private var contactStart = 0
+    private var packedRadii = DoubleArray(0)
+    private val overlapNormalX = DoubleArray(32) { cos(2 * PI * (it + .5) / 32) }
+    private val overlapNormalY = DoubleArray(32) { sin(2 * PI * (it + .5) / 32) }
     // Visit the home cell and its immediate neighbors before the swept fringe.
     private val contactOffsets = intArrayOf(
         0, 0, -1, 0, 1, 0, 0, -1, 0, 1, -1, -1, 1, -1, -1, 1, 1, 1,
@@ -104,6 +113,7 @@ internal class AstronomicalUniverse {
     private class Center(val id: Int) {
         var count=0
         var spread=0.0
+        var packingAreaPerPi = 0.0
         val composition=DoubleArray(MatterMaterial.entries.size)
         var soft=.012
         var mass = 0.0
@@ -169,6 +179,8 @@ internal class AstronomicalUniverse {
 
     fun restore(frame: Snapshot) {
         grains.clear()
+        surfaceReadings = emptyMap()
+        touchingBodies = emptySet()
         centralRadius.clear()
         for (i in frame.heat.indices) {
             val a = i * 5
@@ -206,7 +218,7 @@ internal class AstronomicalUniverse {
         for (i in grains.indices) {
             val p = grains[i]; val k = i * 4
             out[k] = p.x; out[k+1] = p.y
-            out[k+2] = p.visualRadius
+            out[k+2] = if (continuumPhysics) p.packingRadius.toFloat() else p.visualRadius
             out[k+3] = if(p.owner in hiddenOwners)-1f else p.material.ordinal.toFloat()
         }
         return out
@@ -254,6 +266,8 @@ internal class AstronomicalUniverse {
 
     fun clear() {
         grains.clear()
+        surfaceReadings = emptyMap()
+        touchingBodies = emptySet()
         centralRadius.clear()
         centers.clear()
         centersById.clear()
@@ -286,9 +300,9 @@ internal class AstronomicalUniverse {
                 body.mass,body.mass*.000001*body.temperature,MatterMaterial.CARBON,body.id))
             return
         }
-        val radiusPerGrain = (.00135 *
-            sqrt((body.mass / n).coerceAtLeast(.00001f) / .01f))
-            .coerceIn(.00042, .0028)
+        val baseRadius = .00135 * sqrt((body.mass.toDouble() / n) / .01)
+        val radiusPerGrain = if (continuumPhysics) baseRadius * body.material.contactRadiusScale
+            else baseRadius.coerceIn(.00042, .0028)
         val radius = max(structureRadius(body).toDouble(),
             radiusPerGrain * sqrt(n / .72) * 1.08)
         val angleStep = PI * (3.0 - sqrt(5.0))
@@ -406,8 +420,14 @@ internal class AstronomicalUniverse {
         var cx=0.0;var cy=0.0
         for(i in start until grains.size){cx+=grains[i].x;cy+=grains[i].y}
         cx/=n;cy/=n
-        val soft=smoothSoft(body.mass.toDouble(),radius,internalStiffness/n,gConstant*currentGravity)
-        val omega=if(continuumPhysics) sqrt(smoothFactor(radius*.72,0.0,soft,gConstant*currentGravity*body.mass))*.90 else sqrt(internalStiffness/n)
+        val condensedPlanet = body.nature == CelestialNature.ORDINARY &&
+            body.stellarClass == StellarClass.PLANET && !body.material.gas
+        val spinFraction = if (condensedPlanet) .48 else .90
+        val softRadius = if (condensedPlanet) radiusPerGrain * sqrt(n / .8) * 3.0 else radius
+        val soft = smoothSoft(body.mass.toDouble(), softRadius, internalStiffness / n, gConstant * currentGravity)
+        val omega = if (continuumPhysics)
+            sqrt(smoothFactor(radius * .72, 0.0, soft, gConstant * currentGravity * body.mass)) * spinFraction
+        else sqrt(internalStiffness / n)
         for(i in start until grains.size) {
             val p=grains[i];val dx=p.x-cx;val dy=p.y-cy
             p.x=(body.x+dx).toFloat();p.y=(body.y+dy).toFloat()
@@ -437,6 +457,7 @@ internal class AstronomicalUniverse {
             next = IntArray(capacity); cxCell = IntArray(capacity); cyCell = IntArray(capacity)
             startX = FloatArray(capacity); startY = FloatArray(capacity)
             interruptedPath = BooleanArray(capacity)
+            packedRadii = DoubleArray(capacity)
         }
     }
 
@@ -445,7 +466,7 @@ internal class AstronomicalUniverse {
         centers.clear()
         looseMass=0.0;looseX=0.0;looseY=0.0
         for (c in centersById.values) {
-            c.count=0;c.spread=0.0;c.composition.fill(0.0)
+            c.count=0;c.spread=0.0;c.packingAreaPerPi=0.0;c.composition.fill(0.0)
             c.mass = 0.0; c.x = 0.0; c.y = 0.0; c.vx = 0.0; c.vy = 0.0
             c.heat = 0.0; c.radiativeDelta = 0.0
             c.stiffness = 0.0; c.damping = 0.0; c.recoilX = 0.0; c.recoilY = 0.0
@@ -465,7 +486,13 @@ internal class AstronomicalUniverse {
             grainCenters[i] = c
             val m = p.mass.toDouble()
             if (c.mass == 0.0) centers.add(c)
-            if(continuumPhysics){c.count++;c.composition[p.material.ordinal]+=m;c.spread+=m*(p.x.toDouble()*p.x+p.y.toDouble()*p.y)}
+            if (continuumPhysics) {
+                c.count++
+                c.composition[p.material.ordinal] += m
+                c.spread += m * (p.x.toDouble() * p.x + p.y.toDouble() * p.y)
+                val radius = p.packingRadius
+                c.packingAreaPerPi += radius * radius
+            }
             c.stiffness += m * materialStiffness[p.material.ordinal]
             c.damping += m * materialDamping[p.material.ordinal]
             c.mass += m
@@ -485,7 +512,12 @@ internal class AstronomicalUniverse {
             c.r = if(continuumPhysics)sqrt((c.spread/c.mass-c.x*c.x-c.y*c.y).coerceAtLeast(0.0))*1.55+.003 else centralRadius[c.id] ?: .014
             c.stiffness /= c.mass
             c.damping /= c.mass
-            if(continuumPhysics)c.soft=smoothSoft(c.mass,centralRadius.getOrPut(c.id){c.r.coerceIn(.005,.15)},c.stiffness,gConstant*currentGravity)
+            if (continuumPhysics) {
+                // A fixed reference area for the current mass and materials.
+                // Eccentric debris does not inflate the inner gravity scale.
+                val packingRadius = sqrt(c.packingAreaPerPi / .8)
+                c.soft = smoothSoft(c.mass, packingRadius * 3.0, c.stiffness, gConstant * currentGravity)
+            }
         }
         if(looseMass>0){looseX/=looseMass;looseY/=looseMass}
     }
@@ -494,9 +526,20 @@ internal class AstronomicalUniverse {
         kotlin.math.floor(value.toDouble() / contactSize).toInt()
     private fun hash(x: Int, y: Int): Int =
         ((x * 73856093) xor (y * 19349663)) and cellMask
+    private fun contactIndex(rank: Int): Int {
+        val index = contactStart + rank
+        return if (index >= grains.size) index - grains.size else index
+    }
+
+    private fun contactRank(index: Int): Int {
+        val rank = index - contactStart
+        return if (rank < 0) rank + grains.size else rank
+    }
+
     private fun indexContacts() {
         java.util.Arrays.fill(cellHeads, -1)
-        for (i in grains.indices) {
+        for (rank in grains.indices) {
+            val i = contactIndex(rank)
             val p = grains[i]
             val x = cell(p.x); val y = cell(p.y)
             cxCell[i] = x; cyCell[i] = y
@@ -1134,9 +1177,29 @@ internal class AstronomicalUniverse {
 
     private fun collisions(h: Double, travel: Float) {
         val beginning = System.nanoTime()
+        contactStart = if (continuumPhysics) (tick.toLong() * 47 % grains.size).toInt() else 0
+        var maxRadius = 0.0
+        if (continuumPhysics) {
+            var hasGas = false
+            var unowned = 0
+            for (i in grains.indices) {
+                val p = grains[i]
+                val compact = grainCenters[i]?.count == 1 && centralRadius[p.owner] == .003
+                val radius = if (compact) p.collisionRadius else p.packingRadius
+                packedRadii[i] = radius
+                maxRadius = max(maxRadius, radius)
+                hasGas = hasGas || p.material.gas
+                if (p.owner < 0) unowned++
+            }
+            maxContactRange = if (hasGas || unowned > 1) max(.006, 2 * maxRadius) else 2 * maxRadius
+            contactSize = max(max(.001, maxContactRange), 2 * travel.toDouble())
+        } else {
+            contactSize = .0072
+            maxContactRange = .006
+        }
         indexContacts()
         contactVisits = 0
-        val maxVisits = if (grains.size > 2000) 60 else if(continuumPhysics) 88 else 125
+        val maxVisits = if (grains.size > 2000) 60 else 125
         val sweep = travel >= .00032f
         val sweepSpeedFactor = .35 / (h * h)
         val reach = maxContactRange + travel * 2f
@@ -1144,13 +1207,15 @@ internal class AstronomicalUniverse {
         val fastCloud = travel > contactSize
         val offsetLimit = if (useFringe) contactOffsets.size else 18
         val stickingDamping = 1.0 - kotlin.math.exp(-.72 * h)
-        val overlapCorrection = 1.0 - kotlin.math.exp(-24.0 * h)
+        val overlapCorrection = if (continuumPhysics) .86 else 1.0 - kotlin.math.exp(-24.0 * h)
         val metalConduction = 1.0 - kotlin.math.exp(-.075 * h * 120.0)
         val gasConduction = 1.0 - kotlin.math.exp(-.008 * h * 120.0)
         val solidConduction = 1.0 - kotlin.math.exp(-.024 * h * 120.0)
+        var deepContacts = 0
         val accretionBoost = if (activeEpisode.kind == CosmicEventKind.ACCRETION_BURST)
             1.0 + activeEpisode.intensity.heatFactor else 1.0
-        for (i in grains.indices) {
+        for (rank in grains.indices) {
+            val i = contactIndex(rank)
             val p = grains[i]
             val x = cxCell[i]; val y = cyCell[i]
             val localReach = maxContactRange + travel + max(abs(p.x - startX[i]), abs(p.y - startY[i]))
@@ -1169,17 +1234,22 @@ internal class AstronomicalUniverse {
                             p.y + localReach < cy * contactSize || p.y - localReach > (cy + 1) * contactSize) continue
                     }
                     var j = cellHeads[hash(cx, cy)]
+                    var cellVisits = 0
                     while (j >= 0) {
                         val other = j; j = next[other]
-                        if (++visits > maxVisits) break@collisionCells
-                        if (other <= i) break
+                        if (!continuumPhysics && ++visits > maxVisits) break@collisionCells
+                        if (contactRank(other) <= rank) break
                         if (cxCell[other] != cx || cyCell[other] != cy) continue
+                        // Pathological cells get a local quota. Later cells
+                        // still get visited, and the rank rotates every step.
+                        if (continuumPhysics && ++cellVisits > 48) break
                         val q = grains[other]
                         val dx = q.x-p.x; val dy = q.y-p.y
                         val close = abs(dx) <= maxContactRange && abs(dy) <= maxContactRange
                         if (!close && (!sweep || abs(dx) > reach || abs(dy) > reach)) continue
                         val r2 = dx*dx+dy*dy
-                        val radii = p.collisionRadius+q.collisionRadius
+                        val radii = if (continuumPhysics) packedRadii[i] + packedRadii[other]
+                            else p.collisionRadius + q.collisionRadius
                         val radius2 = radii*radii
                         var fraction = 1.0
                         if (sweep && (p.owner != q.owner || p.owner < 0 || fastCloud) &&
@@ -1238,11 +1308,18 @@ internal class AstronomicalUniverse {
                             normalY = dy.toDouble()
                         }
                         val normalLength = if (fraction == 1.0) r else sqrt(normalX*normalX+normalY*normalY)
-                        val nx = if (normalLength > 1e-7) normalX/normalLength else 1.0
-                        val ny = if (normalLength > 1e-7) normalY/normalLength else .0
+                        val direction = if (normalLength <= 1e-7) overlapDirection(p, q) else 0
+                        val nx = if (normalLength > 1e-7) normalX / normalLength else overlapNormalX[direction]
+                        val ny = if (normalLength > 1e-7) normalY / normalLength else overlapNormalY[direction]
                         val invA = 1.0/p.mass; val invB = 1.0/q.mass
                         val closing = (q.vx-p.vx)*nx+(q.vy-p.vy)*ny
-                        if (closing < 0) {
+                        // A compressed contact carries a separating constraint
+                        // velocity as well as an impact response. In dense bodies
+                        // this propagates support through neighbors over time.
+                        val support = if (continuumPhysics && fraction == 1.0 &&
+                            !p.material.gas && !q.material.gas)
+                            ((radii * .99 - r) * .24 / h).coerceIn(0.0, .055) else 0.0
+                        if (closing < support) {
                             val e = when {
                                 p.material == MatterMaterial.MAGMA ||
                                     q.material == MatterMaterial.MAGMA ||
@@ -1259,13 +1336,14 @@ internal class AstronomicalUniverse {
                                 p.material.gas && q.material.gas -> .54
                                 else -> .19
                             }
-                            val impulse = -(1+e)*closing/(invA+invB)
+                            val outgoing = max(-e * closing, support)
+                            val impulse = (outgoing - closing) / (invA + invB)
                             p.vx = (p.vx-impulse*invA*nx).toFloat()
                             p.vy = (p.vy-impulse*invA*ny).toFloat()
                             q.vx = (q.vx+impulse*invB*nx).toFloat()
                             q.vy = (q.vy+impulse*invB*ny).toFloat()
-                            val converted = .5*(1-e*e)*closing*closing/
-                                (invA+invB)
+                            val converted = (.5 * (closing * closing - outgoing * outgoing) /
+                                (invA + invB)).coerceAtLeast(0.0)
                             p.heat += converted*.5
                             q.heat += converted*.5
                             if (fraction < 1.0) {
@@ -1283,14 +1361,11 @@ internal class AstronomicalUniverse {
                         }
                         interruptedPath[i] = true
                         interruptedPath[other] = true
-                        // Positional overlap correction follows inverse
-                        // masses and does not teleport the center of mass.
-                        val overlap = if (fraction == 1.0) radii-r else 0.0
-                        val shift = overlap*overlapCorrection/(invA+invB)
-                        p.x = (p.x-shift*invA*nx).toFloat()
-                        p.y = (p.y-shift*invA*ny).toFloat()
-                        q.x = (q.x+shift*invB*nx).toFloat()
-                        q.y = (q.y+shift*invB*ny).toFloat()
+                        if (fraction == 1.0) {
+                            val overlap = radii - r
+                            if (overlap > radii * .12) deepContacts++
+                            separateContact(p, q, nx, ny, invA, invB, r, overlap * overlapCorrection)
+                        }
                         val conduction = when {
                             p.material == MatterMaterial.IRON ||
                                 p.material == MatterMaterial.NICKEL ||
@@ -1308,11 +1383,82 @@ internal class AstronomicalUniverse {
                         val chance = if (hot) 127 else 511
                         if ((p.id*31+q.id*17+tick).and(chance) == 0)
                             reactPair(p,q)
-                        if (++hits >= 12) break@collisionCells
+                        if (!continuumPhysics && ++hits >= 12) break@collisionCells
                     }
             }
         }
+        if (continuumPhysics && deepContacts > grains.size / 16) {
+            contactSize = max(.001, 2 * maxRadius)
+            repeat(if (deepContacts > grains.size / 2) 3 else 1) { pass ->
+                contactStart = ((contactStart.toLong() + 67 + pass * 113) % grains.size).toInt()
+                relaxPacking()
+            }
+        }
         lastContactMs = (System.nanoTime()-beginning)/1e6
+    }
+
+    private fun overlapDirection(p: SandGrain, q: SandGrain): Int {
+        val first = min(p.id, q.id)
+        val last = max(p.id, q.id)
+        val direction = ((first * 73856093) xor (last * 19349663)).ushr(7) and 31
+        return if (p.id < q.id) direction else (direction + 16) and 31
+    }
+
+    private fun separateContact(p: SandGrain, q: SandGrain, nx: Double, ny: Double,
+        invA: Double, invB: Double, distance: Double, separation: Double) {
+        val shift = separation / (invA + invB)
+        // The geometric correction keeps COM fixed. Expanding the moment of
+        // inertia reduces tangential speed at fixed pair orbital momentum.
+        if (continuumPhysics && separation > 0) {
+            val tangent = (q.vy - p.vy) * nx - (q.vx - p.vx) * ny
+            val scale = if (distance > 1e-7) distance / (distance + separation) else 0.0
+            val impulse = tangent * (1 - scale) / (invA + invB)
+            p.vx = (p.vx - impulse * invA * ny).toFloat()
+            p.vy = (p.vy + impulse * invA * nx).toFloat()
+            q.vx = (q.vx + impulse * invB * ny).toFloat()
+            q.vy = (q.vy - impulse * invB * nx).toFloat()
+            val heat = .25 * impulse * tangent * (1 + scale)
+            p.heat += heat
+            q.heat += heat
+        }
+        p.x = (p.x - shift * invA * nx).toFloat()
+        p.y = (p.y - shift * invA * ny).toFloat()
+        q.x = (q.x + shift * invB * nx).toFloat()
+        q.y = (q.y + shift * invB * ny).toFloat()
+    }
+
+    /** Extra position-only iterations in highly compressed islands. Restitution,
+     * pressure and heat conduction have already run once for the time step. */
+    private fun relaxPacking() {
+        indexContacts()
+        for (rank in grains.indices) {
+            val i = contactIndex(rank)
+            val p = grains[i]
+            if (p.material.gas) continue
+            for (y in cyCell[i] - 1..cyCell[i] + 1) for (x in cxCell[i] - 1..cxCell[i] + 1) {
+                var j = cellHeads[hash(x, y)]
+                var visits = 0
+                while (j >= 0) {
+                    val other = j
+                    j = next[j]
+                    if (contactRank(other) <= rank) break
+                    if (cxCell[other] != x || cyCell[other] != y) continue
+                    if (++visits > 36) break
+                    val q = grains[other]
+                    if (q.material.gas) continue
+                    val dx = (q.x - p.x).toDouble()
+                    val dy = (q.y - p.y).toDouble()
+                    val target = (packedRadii[i] + packedRadii[other]) * .985
+                    val r2 = dx * dx + dy * dy
+                    if (r2 >= target * target) continue
+                    val r = sqrt(r2)
+                    val direction = if (r <= 1e-7) overlapDirection(p, q) else 0
+                    val nx = if (r > 1e-7) dx / r else overlapNormalX[direction]
+                    val ny = if (r > 1e-7) dy / r else overlapNormalY[direction]
+                    separateContact(p, q, nx, ny, 1.0 / p.mass, 1.0 / q.mass, r, .88 * (target - r))
+                }
+            }
+        }
     }
 
     fun step(dt: Float, gravity: Float,
@@ -1462,9 +1608,133 @@ internal class AstronomicalUniverse {
                 temperature = (c.heat/(c.mass*.000001)).toFloat())
             if(continuumPhysics && b.nature==CelestialNature.ORDINARY) {
                 val material=MatterMaterial.entries[c.composition.indices.maxByOrNull{c.composition[it]} ?: b.material.ordinal]
-                summary.copy(material=material,sizeFactor=(c.r/structureRadius(summary.copy(sizeFactor=1f))).toFloat().coerceIn(.18f,9f))
+                val reading = surfaceReadings[b.id]
+                val radius = if (b.stellarClass == StellarClass.PLANET && reading != null &&
+                    !material.gas && reading.connectedMass >= c.mass * .6) reading.radius else c.r
+                summary.copy(material=material,sizeFactor=(radius/structureRadius(summary.copy(sizeFactor=1f))).toFloat().coerceIn(.18f,9f))
             }else summary
         }
+    }
+
+    /** Assign condensed matter only after a measured near-contact and bound motion.
+     * Detached orbits keep their own trajectories and remain outside the surface. */
+    fun updateFormation(bodies: List<CelestialBody>, maxBodies: Int, nextId: () -> Int): List<CelestialBody> {
+        if (!formationCheckDue || grains.isEmpty()) return bodies
+        buildCenters()
+        val excluded = bodies.filter { it.nature == CelestialNature.BLACK_HOLE }.mapTo(HashSet()) { it.id }
+        val mergeable = bodies.filter { it.nature == CelestialNature.ORDINARY &&
+            it.stellarClass == StellarClass.PLANET }.mapTo(HashSet()) { it.id }
+        val captures = HashMap<Int, Center>()
+        val bridges = HashMap<Pair<Int, Int>, Int>()
+        surfaceContacts.scan(grains, tick) { i, j ->
+            val p = grains[i]
+            val q = grains[j]
+            if (p.owner in mergeable && q.owner in mergeable) {
+                val pair = min(p.owner, q.owner) to max(p.owner, q.owner)
+                bridges.merge(pair, 1, Int::plus)
+                return@scan
+            }
+            if ((p.owner < 0) == (q.owner < 0)) return@scan
+            val looseIndex = if (p.owner < 0) i else j
+            val member = if (p.owner < 0) q else p
+            if (member.owner in excluded) return@scan
+            val c = centersById[member.owner] ?: return@scan
+            val loose = grains[looseIndex]
+            val dx = loose.x - c.x
+            val dy = loose.y - c.y
+            val vx = loose.vx - c.vx
+            val vy = loose.vy - c.vy
+            val r2 = dx * dx + dy * dy
+            val mu = gConstant * currentGravity * c.mass
+            val specificEnergy = .5 * (vx * vx + vy * vy) - mu / sqrt(r2 + orbitalSoft2)
+            val angular = dx * vy - dy * vx
+            val surface2 = c.packingAreaPerPi / .72
+            val softened2 = surface2 + orbitalSoft2
+            val surfaceAngular2 = mu * surface2 * surface2 / (softened2 * sqrt(softened2))
+            if (specificEnergy < 0 && angular * angular <= 1.5 * surfaceAngular2 &&
+                c.mass > (captures[looseIndex]?.mass ?: 0.0)) captures[looseIndex] = c
+        }
+        surfaceReadings = surfaceContacts.readings(grains)
+        for ((i, c) in captures) grains[i].owner = c.id
+        val boundContacts = bridges.filter { (pair, count) ->
+            if (count < 3) return@filter false
+            val a = centersById[pair.first] ?: return@filter false
+            val b = centersById[pair.second] ?: return@filter false
+            val ax = a.x - b.x
+            val ay = a.y - b.y
+            val vx = a.vx - b.vx
+            val vy = a.vy - b.vy
+            val reach = sqrt(a.packingAreaPerPi / .72) + sqrt(b.packingAreaPerPi / .72)
+            val distance2 = ax * ax + ay * ay
+            val available = gConstant * currentGravity * (a.mass + b.mass)
+            val softReach2 = reach * reach + orbitalSoft2
+            val maxAngular2 = available * reach * reach * reach * reach / (softReach2 * sqrt(softReach2))
+            val angular = ax * vy - ay * vx
+            distance2 < 1.44 * reach * reach && angular * angular < maxAngular2 &&
+                .5 * (vx * vx + vy * vy) < available / sqrt(distance2 + orbitalSoft2)
+        }.keys
+        val merged = HashSet<Int>()
+        for ((first, second) in boundContacts.intersect(touchingBodies).sortedWith(compareBy({ it.first }, { it.second }))) {
+            if (first in merged || second in merged) continue
+            val a = centersById.getValue(first)
+            val b = centersById.getValue(second)
+            val winner = if (a.mass >= b.mass) first else second
+            val loser = if (winner == first) second else first
+            for (p in grains) if (p.owner == loser) p.owner = winner
+            merged.add(loser)
+        }
+        touchingBodies = boundContacts
+        val retained = if (merged.isEmpty()) bodies else bodies.filterNot { it.id in merged }
+        if (retained.size >= maxBodies) return retained
+
+        val groups = HashMap<Int, FormationGroup>()
+        for (i in grains.indices) {
+            val p = grains[i]
+            if (p.owner >= 0 || p.material.gas) continue
+            val group = groups.getOrPut(surfaceContacts.root(i)) { FormationGroup() }
+            val mass = p.mass.toDouble()
+            group.count++
+            group.mass += mass
+            group.x += p.x * mass
+            group.y += p.y * mass
+            group.vx += p.vx * mass
+            group.vy += p.vy * mass
+            group.kinetic += .5 * mass * (p.vx.toDouble() * p.vx + p.vy.toDouble() * p.vy)
+            val radius = p.packingRadius
+            group.area += radius * radius
+        }
+        val newborns = ArrayList<CelestialBody>()
+        for ((root, group) in groups.entries.sortedByDescending { it.value.mass }) {
+            if (group.count < 16 || group.mass < .05) continue
+            val radius = sqrt(group.area / .72)
+            val speed2 = (group.vx * group.vx + group.vy * group.vy) / (group.mass * group.mass)
+            val kinetic = group.kinetic - .5 * group.mass * speed2
+            val binding = .5 * gConstant * currentGravity * group.mass * group.mass /
+                sqrt(radius * radius + orbitalSoft2)
+            if (kinetic >= binding) continue
+            val id = nextId()
+            for (i in grains.indices) {
+                val p = grains[i]
+                if (p.owner < 0 && !p.material.gas && surfaceContacts.root(i) == root) p.owner = id
+            }
+            newborns.add(CelestialBody(id, 2, group.mass.toFloat(), 1f,
+                (group.x / group.mass).toFloat(), (group.y / group.mass).toFloat(),
+                (group.vx / group.mass).toFloat(), (group.vy / group.mass).toFloat(),
+                material = grains[root].material, lifetime = 3600f))
+            if (retained.size + newborns.size >= maxBodies) break
+        }
+        return retained + newborns
+    }
+
+    private class FormationGroup {
+        var count = 0
+        var mass = 0.0
+        var x = 0.0
+        var y = 0.0
+        var vx = 0.0
+        var vy = 0.0
+        var area = 0.0
+        var kinetic = 0.0
     }
 
     fun relabelCaptured(bodies: List<CelestialBody>) {

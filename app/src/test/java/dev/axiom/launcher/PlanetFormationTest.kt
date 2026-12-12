@@ -1,6 +1,7 @@
 package dev.axiom.launcher
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -14,13 +15,44 @@ class PlanetFormationTest {
     @Test fun lowAngularMomentumFormation() {
         for (n in listOf(300, 850, 2000, 4200)) {
             val cloud = formationCloud(n, 29, shell = false)
-            report("low-L-$n", cloud, 30)
+            val formed = report("low-L-$n", cloud, 30)
+            assertPacked(formed, "low-L-$n")
         }
     }
 
     @Test fun detachedColdShellAndOrbitalRing() {
-        report("cold shell", formationCloud(850, 29, shell = true), 30)
-        report("orbital ring", formationCloud(300, 29, shell = true, rotating = true), 30)
+        assertPacked(report("cold shell", formationCloud(850, 29, shell = true), 30), "cold shell")
+        val ring = formationCloud(300, 29, shell = true, rotating = true)
+        val bodies = listOf(CelestialBody(1, 2, 7.5f, 1f, .5f, .5f, 0f, 0f))
+        val formed = report("orbital ring", ring, 30) {
+            ring.updateFormation(bodies, 1) { error("Unexpected body") }
+        }
+        assertTrue("A separate ring is still present", ring.grains.drop(200).all {
+            it.owner < 0 && hypot(it.x - .5f, it.y - .5f) > formed.r90 * 2
+        })
+        assertTrue("Ring must retain its orbital momentum", formed.angular > .003)
+    }
+
+    @Test fun morphologyIsRepeatableAcrossSeeds() {
+        for (seed in 30..38) {
+            val low = formationCloud(300, seed, shell = seed % 2 == 0)
+            val high = formationCloud(300, seed, shell = true, rotating = true)
+            repeat(60 * 15) {
+                low.step(1f / 60, 1f)
+                high.step(1f / 60, 1f)
+            }
+            assertPacked(measure(low.grains), "seed $seed")
+            assertTrue("Ring separated for seed $seed", high.grains.drop(200).all {
+                it.owner < 0 && hypot(it.x - .5f, it.y - .5f) > .09f
+            })
+        }
+    }
+
+    private fun assertPacked(body: Morphology, label: String) {
+        assertTrue("$label: ${body.connected} connected", body.connected >= .90)
+        assertTrue("$label: R90 ${body.r90}", body.r90 in .032.. .045)
+        assertTrue("$label: p95 overlap ${body.overlap95}", body.overlap95 <= .15)
+        assertTrue("$label: gap ${body.annulus}", body.annulus < .003)
     }
 }
 
@@ -121,14 +153,17 @@ private fun measure(grains: List<SandGrain>): Morphology {
 private fun referenceRadius(p: SandGrain): Double =
     .00135 * sqrt(p.mass / .01) * if (p.material == MatterMaterial.IRON || p.material == MatterMaterial.NICKEL) .78 else 1.0
 
-private fun report(label: String, universe: AstronomicalUniverse, seconds: Int) {
+private fun report(
+    label: String, universe: AstronomicalUniverse, seconds: Int, afterStep: () -> Unit = {}
+): Morphology {
     val initial = measure(universe.grains)
     val initialEnergy = universe.totalEnergy(1f)
     val samples = DoubleArray(seconds * 60) { index ->
         val t = System.nanoTime()
         universe.step(1f / 60, 1f)
+        afterStep()
         val ms = (System.nanoTime() - t) / 1e6
-        if ((index + 1) in intArrayOf(300, 900)) {
+        if (index == 299 || index == 899) {
             println("FORMATION $label t=${(index + 1) / 60} ${measure(universe.grains)}")
         }
         ms
@@ -139,4 +174,8 @@ private fun report(label: String, universe: AstronomicalUniverse, seconds: Int) 
     println("FORMATION $label t=$seconds $result dE=$energyDelta " +
         "p50=${samples[samples.size / 2]} p95=${samples[samples.size * 95 / 100]} p99=${samples[samples.size * 99 / 100]}")
     assertTrue(universe.grains.all { it.x.isFinite() && it.y.isFinite() && it.heat.isFinite() })
+    assertTrue("$label: lost mass", abs(result.mass - initial.mass) < 1e-8)
+    assertTrue("$label: linear momentum drift", abs(result.momentum - initial.momentum) < 2e-6)
+    assertTrue("$label: angular momentum drift", abs(result.angular - initial.angular) < 2e-6)
+    return result
 }

@@ -14,6 +14,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 
 class MainActivity : ComponentActivity() {
+    internal val universe by lazy {
+        session ?: UniverseSession(java.io.File(filesDir,"worlds")).also { session = it }
+    }
+
+    private companion object { var session: UniverseSession? = null }
+
+    override fun onPause() {
+        super.onPause()
+        universe.visibility(false)
+    }
+
     private var resumeVersion by mutableIntStateOf(0)
     private val frameMeter by lazy { FrameMeter(window) }
 

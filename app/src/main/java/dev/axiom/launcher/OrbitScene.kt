@@ -442,7 +442,7 @@ internal fun CosmicEnvironment(
     }
     Canvas(skyModifier.onGloballyPositioned { coordinates ->
         val position = coordinates.positionInRoot()
-        world.updateViewport(coordinates.size.width.toFloat(), coordinates.size.height.toFloat(),
+        if(!searching || !world.continuous) world.updateViewport(coordinates.size.width.toFloat(), coordinates.size.height.toFloat(),
             position.x, position.y, displayDensity)
     }) {
         val opacity = dim * sceneFade.value

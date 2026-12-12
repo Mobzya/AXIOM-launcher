@@ -52,7 +52,7 @@ internal class LivingDiscovery {
         val clock=state.clock+dt
         val measure=clock>=.5f
         val h=if(measure)clock else 0f
-        val env=if(measure || habitats.isEmpty())sample(bodies,grains,doses) else habitats
+        val env=if(measure)sample(bodies,grains,doses) else habitats
         val map=env.associateBy{it.id}
         var bios=state.biospheres
         if(measure && lifeEnabled){

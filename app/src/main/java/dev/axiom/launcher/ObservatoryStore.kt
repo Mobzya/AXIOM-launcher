@@ -25,7 +25,7 @@ internal object ObservatoryCodec {
     fun encode(s:ObservatorySnapshot):ByteArray {
         val bytes=ByteArrayOutputStream()
         DataOutputStream(bytes).use { o -> with(o) {
-            writeInt(MAGIC);writeInt(3);writeUTF(s.id);writeLong(s.seed)
+            writeInt(MAGIC);writeInt(4);writeUTF(s.id);writeLong(s.seed)
             writeFloat(s.elapsed);writeFloat(s.speed);writeInt(s.nextBody);writeInt(s.eventSerial)
             val p=s.particles
             writeInt(p.heat.size);p.values.forEach { writeFloat(it) };p.heat.forEach { writeDouble(it) };p.metadata.forEach { writeInt(it) }
@@ -67,6 +67,7 @@ internal object ObservatoryCodec {
             writeInt(s.compactMergers.size);for(m in s.compactMergers){writeFloat(m.x);writeFloat(m.y);writeFloat(m.mass);writeDouble(m.releasedEnergy);writeFloat(m.age);writeFloat(m.duration)}
             writeInt(s.accretion.size);s.accretion.toSortedMap().forEach{(k,v)->writeInt(k);writeFloat(v)}
             writeInt(s.fronts.size);for(f in s.fronts){writeFloat(f.x);writeFloat(f.y);writeFloat(f.radius);writeDouble(f.energy)}
+            writeInt(p.mixtures.size);p.mixtures.toSortedMap().forEach{(id,c)->writeInt(id);c.forEach{writeDouble(it)}}
         } }
         val payload=bytes.toByteArray();require(payload.size<LIMIT)
         return ByteArrayOutputStream().also { b->DataOutputStream(b).use {it.writeLong(CRC32().apply {update(payload)}.value);it.write(payload)} }.toByteArray()
@@ -75,7 +76,7 @@ internal object ObservatoryCodec {
         require(bytes.size in 24..LIMIT)
         return DataInputStream(ByteArrayInputStream(bytes)).use { i -> with(i) {
             require(readLong()==CRC32().apply {update(bytes,8,bytes.size-8)}.value)
-            require(readInt()==MAGIC);val version=readInt();require(version in 1..3)
+            require(readInt()==MAGIC);val version=readInt();require(version in 1..4)
             fun count(max:Int)=readInt().also {require(it in 0..max)}
             fun f()=readFloat().also {require(it.isFinite())}
             fun d()=readDouble().also {require(it.isFinite())}
@@ -120,7 +121,9 @@ internal object ObservatoryCodec {
                 val compact=List(count(4)){CompactMerger(f(),f(),f(),pos(),f(),f())}
                 val accretion=buildMap{repeat(count(4800)){put(readInt(),f())}}
                 val fronts=if(version>=3)List(count(4)){ThermalFront(f(),f(),f(),pos())} else emptyList()
-                old.copy(fronts=fronts,particles=p.copy(nextId=nextGrain),randomState=random,lifeState=lifeRng,quantumState=quantumRng,waves=waves,waveAt=waveAt,nextCausal=causal,compactMergers=compact,mergerCount=mergers,accretion=accretion)
+                val mixtures=if(version>=4)buildMap{repeat(count(n)){val key=readInt();val c=DoubleArray(3){pos()};require(kotlin.math.abs(c.sum()-1)<1e-6);put(key,c)}} else emptyMap()
+                require(mixtures.keys.all{key->(0 until n).any{meta[it*3]==key}})
+                old.copy(fronts=fronts,particles=p.copy(nextId=nextGrain,mixtures=mixtures),randomState=random,lifeState=lifeRng,quantumState=quantumRng,waves=waves,waveAt=waveAt,nextCausal=causal,compactMergers=compact,mergerCount=mergers,accretion=accretion)
             }
             require(available()==0);result
         } }

@@ -15,7 +15,7 @@ internal object Checkpoint {
     const val LIMIT = 1024*1024
     fun encode(w: LivingWorld): ByteArray {
         val data = binary {
-            writeInt(3) // schema
+            writeInt(4) // schema
             writeInt(1) // engine
             writeInt(1) // genesis
             writeUTF(w.id)
@@ -52,6 +52,13 @@ internal object Checkpoint {
             writeDouble(g.xx);writeDouble(g.xy);writeDouble(g.errors);writeDouble(g.signals);writeInt(g.count)
             val q=w.quantum.snapshot()
             writeDouble(q.x);writeDouble(q.y);writeDouble(q.z);writeInt(q.count);writeInt(q.left);writeInt(q.last ?: -1)
+            val radiation=w.radiation.snapshot()
+            writeInt(radiation.pulses.size)
+            for(pulse in radiation.pulses) { writeInt(pulse.source);writeDouble(pulse.x);writeDouble(pulse.y);writeDouble(pulse.radius);writeDouble(pulse.energy);writeDouble(pulse.age) }
+            writeInt(radiation.sources.size)
+            for((id,source) in radiation.sources.toSortedMap()) { writeInt(id);source.forEach { writeDouble(it) } }
+            writeInt(radiation.doses.size)
+            for((id,dose) in radiation.doses.toSortedMap()) { writeInt(id);writeFloat(dose) }
         }
         return binary { writeLong(checksum(data)); write(data) }
     }
@@ -61,7 +68,7 @@ internal object Checkpoint {
         return DataInputStream(bytes.inputStream()).run {
             require(readLong() == checksum(bytes.copyOfRange(8,bytes.size))) { "Ошибка CRC" }
             val schema=readInt()
-            if (schema !in 1..3 || readInt()!=1 || readInt()!=1) throw UnknownFormat()
+            if (schema !in 1..4 || readInt()!=1 || readInt()!=1) throw UnknownFormat()
             val id = readUTF().also { require(UUID.fromString(it).toString()==it) }
             val w = LivingWorld(readLong(),ArrayList(),if (copy) UUID.randomUUID().toString() else id,readLong())
             w.saved = readLong()
@@ -93,6 +100,18 @@ internal object Checkpoint {
                 val x=readDouble();val y=readDouble();val z=readDouble();val count=readInt();val left=readInt();val last=readInt()
                 require(x.isFinite() && y.isFinite() && z.isFinite() && x*x+y*y+z*z<=1.000001 && count>=0 && left in 0..count && last in -1..1)
                 w.quantum.restore(QuantumExperiment.Snapshot(x,y,z,count,left,last.takeIf { it>=0 }))
+            }
+            if(schema>=4) {
+                fun finite()=readDouble().also { require(it.isFinite()) }
+                fun pos()=finite().also { require(it>=0) }
+                fun sourceId()=readInt().also { require(it in 1 until w.nextBody) }
+                val pulses=List(readInt().also { require(it in 0..32) }) {
+                    RadiationPulse(sourceId(),finite(),finite(),pos(),pos(),pos())
+                }
+                val sources=buildMap { repeat(readInt().also { require(it in 0..4800) }) { put(sourceId(),doubleArrayOf(pos(),finite(),finite())) } }
+                val doses=buildMap { repeat(readInt().also { require(it in 0..4800) }) { put(sourceId(),readFloat().also { require(it in 0f..5f) }) } }
+                require(pulses.sumOf { it.energy }+sources.values.sumOf { it[0] }<=w.emitted+1e-8)
+                w.radiation.restore(RadiationTransport.Snapshot(pulses,sources,doses))
             }
             require(available()==0)
             w

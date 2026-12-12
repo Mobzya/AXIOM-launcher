@@ -100,15 +100,17 @@ internal fun CosmicEnvironment(
         }
     }
     val materials = MatterMaterial.entries
-    val counts = remember { IntArray(materials.size) }
-    val offsets = remember { IntArray(materials.size) }
-    val cursors = remember { IntArray(materials.size) }
+    val heatLevels=8
+    val bins=materials.size*heatLevels
+    val counts = remember { IntArray(bins) }
+    val offsets = remember { IntArray(bins) }
+    val cursors = remember { IntArray(bins) }
     val capacity = MatterMode.DETAILED.maxParticles
     val visiblePoints = remember { FloatArray(capacity * 2) }
     val packedPoints = remember { FloatArray(capacity * 2) }
     val pointMaterials = remember { IntArray(capacity) }
     val lightPalette = AxiomColors.palette.light
-    val animate = !searching && world.timeScale > 0f
+    val animate = world.timeScale > 0f && (!searching || world.continuous)
     var displayNanos by remember { mutableLongStateOf(0L) }
     val glowPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val glowMatrix = remember { Matrix() }
@@ -127,18 +129,13 @@ internal fun CosmicEnvironment(
         }
     }
     val nativePaints = remember(lightPalette) {
-        materials.map { material ->
-            val c = material.argb
-            val color = if (lightPalette) android.graphics.Color.rgb(
-                (android.graphics.Color.red(c)*.57f).toInt(),
-                (android.graphics.Color.green(c)*.57f).toInt(),
-                (android.graphics.Color.blue(c)*.57f).toInt()
-            ) else c
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = color
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-            }
+        List(bins) { index ->
+            val material=materials[index/heatLevels];val heat=index%heatLevels
+            val c=material.argb
+            val ramp=intArrayOf(0xff7099c6.toInt(),0xffa4b9d1.toInt(),0xffe6a36f.toInt(),0xfff27c50.toInt(),0xffffac65.toInt(),0xffffd6a0.toInt(),0xfffff1d7.toInt(),0xffb7d4ff.toInt())
+            val t=if(heat<=1) .14f else .38f+heat*.075f
+            fun channel(shift:Int):Int {val a=(c ushr shift) and 255;val z=(ramp[heat] ushr shift) and 255;return ((a+(z-a)*t)*(if(lightPalette) .68f else 1f)).toInt().coerceIn(0,255)}
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {color=android.graphics.Color.rgb(channel(16),channel(8),channel(0));style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND}
         }
     }
     val trailPath = remember { Path() }
@@ -271,18 +268,21 @@ internal fun CosmicEnvironment(
         var i = 0
         while (i + 3 < frame.size && visible < capacity) {
             val previous = if (canBlend) snapshot.previousOffset(i) else -1
-            val hasPrevious = previous >= 0 && old[previous + 3] >= 0f
+            val hasPrevious = previous >= 0 && previous+3<old.size && old[previous + 3] >= 0f
             val x = if (hasPrevious) old[previous] + (frame[i] - old[previous]) * blend else frame[i]
             val y = if (hasPrevious) old[previous + 1] + (frame[i + 1] - old[previous + 1]) * blend else frame[i + 1]
             val material = frame[i + 3].toInt()
             val px = viewport.x(x)
             val py = viewport.y(y)
             if (px >= -8f && px <= size.width + 8f && py >= -8f && py <= size.height + 8f &&
-                material in counts.indices) {
+                material in materials.indices) {
                 visiblePoints[visible * 2] = px
                 visiblePoints[visible * 2 + 1] = py
-                pointMaterials[visible++] = material
-                counts[material] += 2
+                val temp=snapshot.temperatures.getOrElse(i/4){300f}
+                val level=when {temp<180->0;temp<400->1;temp<750->2;temp<1300->3;temp<2200->4;temp<4000->5;temp<8000->6;else->7}
+                val bin=material*heatLevels+level
+                pointMaterials[visible++] = bin
+                counts[bin] += 2
             }
             i += 4
         }
@@ -403,13 +403,19 @@ internal fun CosmicEnvironment(
                 native.drawCircle(viewport.x(body.x),viewport.y(body.y),
                     radius*1.75f, coronaPaint)
             }
-            for (k in materials.indices) {
+            for (k in counts.indices) {
                 val count = counts[k]
                 if (count == 0) continue
                 val paint = nativePaints[k]
-                paint.strokeWidth = (if (materials[k].gas) 1.9f else 2.6f) *
-                    density
-                paint.alpha = ((if (materials[k].gas) .75f else .94f) *
+                val gas=materials[k/heatLevels].gas;val heat=k%heatLevels
+                val base=(if(gas) 1.7f else 2.35f)*density
+                if(!interacting && !reducedPower && heat>=3) {
+                    paint.strokeWidth=base*(if(heat>=5)3.5f else 2.2f)
+                    paint.alpha=(dim*(12+heat*3)).toInt().coerceIn(0,255)
+                    native.drawPoints(packedPoints,offsets[k],count,paint)
+                }
+                paint.strokeWidth=base
+                paint.alpha = ((if (gas) .75f else .94f) *
                     dim * 255f).toInt().coerceIn(0,255)
                 native.drawPoints(packedPoints, offsets[k], count, paint)
             }

@@ -150,6 +150,8 @@ internal class CosmicWorld(
         private set
     private var publishedIds = IntArray(0)
     private var lastCostReading=0L
+    var gravityCostMs by mutableFloatStateOf(0f);private set
+    var contactCostMs by mutableFloatStateOf(0f);private set
     private fun publishGrains(discontinuity: Boolean = false) {
         val oldIds = publishedIds
         val sameParticles = oldIds.size == sand.grains.size &&
@@ -1475,6 +1477,7 @@ internal class CosmicWorld(
         if (count > 0) publishGrains()
         if(startedAt-lastCostReading>=250_000_000L) {
             physicsCostMs = ((System.nanoTime()-startedAt)/1_000_000.0).toFloat()
+            gravityCostMs=sand.lastGravityMs.toFloat();contactCostMs=sand.lastContactMs.toFloat()
             lastCostReading=startedAt
         }
     }

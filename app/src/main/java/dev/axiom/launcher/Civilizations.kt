@@ -54,7 +54,8 @@ internal class SurvivalLearner {
 
 /** Information/agent layer over real planets. Population and spacecraft are
  * a stylised ecological model, not additional invisible gravitational masses. */
-internal class CivilizationSimulation(private val random:Random=Random(725)) {
+internal class CivilizationSimulation(private var random:Random=Random(725)) {
+    fun reseed(seed: Long) { random=Random(seed) }
     private var colonies=emptyList<Colony>()
     private var ships=emptyList<Starship>()
     private var flashes=emptyList<LifeFlash>()

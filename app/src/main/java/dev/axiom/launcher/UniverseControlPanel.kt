@@ -11,6 +11,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Date
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 
 @Composable
 private fun Action(title: String, selected: Boolean = false, click: () -> Unit) {
@@ -24,6 +28,15 @@ internal fun BoxScope.UniverseControlPanel(world: UniverseSession,cam: Camera,cl
     var tab by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf(false) }
     val s = world.stats
+    var label by remember { mutableStateOf("") }
+    val resolver = LocalContext.current.contentResolver
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri!=null) world.export { resolver.openOutputStream(uri,"wt") }
+    }
+    val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri!=null) world.importFile { resolver.openInputStream(uri) }
+    }
+    if (tab==4) Text("＋",Modifier.align(Alignment.Center),color=AX_WHITE,fontSize=20.sp)
     if (confirm) AlertDialog(
         onDismissRequest={ confirm=false },
         title={ Text("Новая вселенная") },
@@ -39,7 +52,7 @@ internal fun BoxScope.UniverseControlPanel(world: UniverseSession,cam: Camera,cl
             Action("Закрыть",click=close)
         }
         Row(Modifier.horizontalScroll(rememberScrollState())) {
-            listOf("Мир","Время","Анализ","История").forEachIndexed { index,title ->
+            listOf("Мир","Время","Анализ","История","Материя").forEachIndexed { index,title ->
                 Action(title,tab==index) { tab=index }
             }
         }
@@ -48,14 +61,20 @@ internal fun BoxScope.UniverseControlPanel(world: UniverseSession,cam: Camera,cl
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 when (tab) {
                     0 -> {
-                        if (s.saved>0) Text("Снимок · ${Date(s.saved)}",color=AX_GRAY,fontSize=12.sp)
+                        if (s.saved>0) Text("Создан · ${Date(s.created)}\nСнимок · ${Date(s.saved)} · ${s.bytes/1024} КиБ",color=AX_GRAY,fontSize=12.sp)
                         Row {
                             Action("Сохранить") { world.checkpoint() }
                             Action("Новая вселенная") { confirm=true }
                         }
+                        Row {
+                            Action("Экспорт") { export.launch(s.name+".ax") }
+                            Action("Импорт") { load.launch(arrayOf("*/*")) }
+                        }
+                        OutlinedTextField(label,{ label=it.take(48) },label={ Text("Имя контрольной точки") },singleLine=true)
+                        Action("Сохранить копию в архиве") { world.duplicate(label); label="" }
                         Text("Архив · при восстановлении текущий мир сохраняется",color=AX_GRAY,fontSize=12.sp)
-                        for (id in world.archives) Action("Восстановить AX-${id.take(6)}") {
-                            world.switch(id)
+                        for (item in world.archives) Action("Восстановить · ${item.title}") {
+                            world.switch(item.id)
                             cam.reset()
                         }
                     }
@@ -83,6 +102,41 @@ internal fun BoxScope.UniverseControlPanel(world: UniverseSession,cam: Camera,cl
                         }
                         Text("Пакетов ${s.count} · тел ${s.bodies} · M %.4f\nΔE %.3g · L %.3g · излучено %.3g".format(
                             s.mass,s.balance,s.angular,s.radiated),color=AX_WHITE,fontSize=12.sp)
+                        var selected by remember { mutableIntStateOf(-1) }
+                        val primary = s.objects.firstOrNull()
+                        if (primary!=null) Action("Найти материю") { cam.center=Offset(primary.x,primary.y) }
+                        for (obj in s.objects) {
+                            Action(obj.label,obj.id==selected) {
+                                selected=obj.id
+                                cam.center=Offset(obj.x,obj.y)
+                                cam.zoom=(.22/obj.radius).toFloat().coerceIn(.02f,60f)
+                            }
+                            if (selected==obj.id) {
+                                Text(obj.detail,color=AX_WHITE,fontSize=12.sp)
+                                if (primary!=null && obj!=primary) Text(obj.orbit(primary,s.gravity),color=AX_GRAY)
+                            }
+                        }
+                    }
+                    4 -> {
+                        var species by remember { mutableStateOf(MatterMaterial.IRON) }
+                        var mass by remember { mutableFloatStateOf(.01f) }
+                        var heat by remember { mutableFloatStateOf(300f) }
+                        var velocity by remember { mutableFloatStateOf(0f) }
+                        Text("Переместите карту под прицел. Воздействия в радиусе 0,09 L.",color=AX_GRAY,fontSize=12.sp)
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            for (name in listOf("Нагреть","Охладить","Импульс"))
+                                Action(name) { world.intervene(name,cam.center.x,cam.center.y,species,mass,heat,velocity) }
+                        }
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            for (type in listOf(MatterMaterial.HYDROGEN,MatterMaterial.OXYGEN,MatterMaterial.WATER,
+                                    MatterMaterial.IRON,MatterMaterial.SILICATE,MatterMaterial.HELIUM))
+                                Action(type.symbol(),type==species) { species=type }
+                        }
+                        Text("M %.3f · U/M %.5f · Vx %.3f".format(mass,heat*1e-6,velocity),color=AX_WHITE)
+                        Slider(mass,{ mass=it },valueRange=.002f.. .1f)
+                        Slider(heat,{ heat=it },valueRange=10f..4000f)
+                        Slider(velocity,{ velocity=it },valueRange=-.15f.. .15f)
+                        Action("Добавить пакет") { world.intervene("Добавить",cam.center.x,cam.center.y,species,mass,heat,velocity) }
                     }
                     3 -> {
                         if (s.history.isEmpty()) Text("Устойчивые скопления пока не обнаружены",color=AX_GRAY)

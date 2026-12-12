@@ -12,7 +12,8 @@ internal data class Readings(
     val speed: Float = 1f, val gravity: Float = 1f, val history: List<String> = emptyList(),
     val cost: Float = 0f, val tps: Float = 0f, val backlog: Double = .0,
     val dropped: Double = .0, val live: Boolean = false, val saved: Long = 0,
-    val balance: Double = .0, val radiated: Double = .0, val angular: Double = .0
+    val balance: Double = .0, val radiated: Double = .0, val angular: Double = .0,
+    val objects: List<ObjectInfo> = emptyList(), val created: Long = 0, val bytes: Long = 0
 )
 
 internal class UniverseSession(dir: File) {
@@ -35,7 +36,7 @@ internal class UniverseSession(dir: File) {
     private var failed = false
     var stats by mutableStateOf(Readings())
         private set
-    var archives by mutableStateOf(emptyList<String>())
+    var archives by mutableStateOf(emptyList<Archive>())
         private set
     var message by mutableStateOf("")
         private set
@@ -57,7 +58,7 @@ internal class UniverseSession(dir: File) {
         clock = SimulationClock()
         replay.clear()
         rememberTick()
-        archives = store.archives()
+        archives = store.catalog()
         lastSave = System.nanoTime()
         counted = 0
         lastStats = lastSave
@@ -86,10 +87,11 @@ internal class UniverseSession(dir: File) {
             w.speed.toFloat(),w.gravity.toFloat(),w.history.toList(),cost,
             if (w.speed==.0) 0f else tps,clock.backlog,clock.dropped,w.live,w.saved,
             energy()+w.emitted-w.work-w.initialEnergy,w.emitted,
-            w.packets.sumOf { it.mass*(it.x*it.vy-it.y*it.vx) })
+            w.packets.sumOf { it.mass*(it.x*it.vy-it.y*it.vx) },w.inspect(),w.created,store.size(w.id))
     }
 
     private fun rememberTick() {
+        if (replay.lastOrNull()?.first==w.tick) replay.removeLast()
         replay.addLast(w.tick to Checkpoint.encode(w))
         if (replay.size>18) replay.removeFirst()
     }
@@ -133,7 +135,7 @@ internal class UniverseSession(dir: File) {
     fun visibility(show: Boolean) = worker.execute {
         if (!::engine.isInitialized || visible==show) return@execute
         visible = show
-        if (!show) { save(); publish(true); return@execute }
+        if (!show) { if (w.live) dirty=true; save(); publish(true); return@execute }
         val start = System.nanoTime()
         if (w.live && w.speed>0 && w.saved>0) {
             val gap = (System.currentTimeMillis()-w.saved).coerceIn(0,86400000)
@@ -163,10 +165,11 @@ internal class UniverseSession(dir: File) {
     fun speed(value: Float) = command {
         if (w.speed==.0) last = System.nanoTime()
         w.speed = value.toDouble().coerceIn(.0,4.0)
+        rememberTick()
         dirty = true
         save()
     }
-    fun live() = command { w.live = !w.live; dirty = true; save() }
+    fun live() = command { w.live = !w.live; rememberTick(); dirty = true; save() }
     fun checkpoint() = command { dirty = true; save() }
     fun switch(id: String? = null) = command {
         val next = if (id==null) genesis(java.security.SecureRandom().nextLong()) else store.load(id)
@@ -180,9 +183,10 @@ internal class UniverseSession(dir: File) {
         val restored = Dynamics(past)
         while (past.tick<target) restored.step()
         engine = restored
-        while (replay.last().first>target) replay.removeLast()
+        while (replay.isNotEmpty() && replay.last().first>target) replay.removeLast()
         clock = SimulationClock()
         last = System.nanoTime()
+        rememberTick()
         dirty = true
         save()
     }
@@ -192,6 +196,79 @@ internal class UniverseSession(dir: File) {
         engine.gravity.evaluate(w.gravity)
         w.work += energy()-before
         w.record("Вмешательство · G × $value")
+        rememberTick()
+        dirty = true
+        save()
+    }
+    fun export(open: () -> java.io.OutputStream?) = command {
+        val data = Checkpoint.encode(w)
+        checkNotNull(open()).use { it.write(data) }
+        message = "Экспортировано ${data.size} байт"
+    }
+
+    fun importFile(open: () -> java.io.InputStream?) = command {
+        val bytes = checkNotNull(open()).use { input ->
+            val buffer = ByteArray(8192)
+            val output = java.io.ByteArrayOutputStream()
+            while (true) {
+                val n = input.read(buffer)
+                if (n<0) break
+                require(n>0 && output.size()+n<=Checkpoint.LIMIT) { "Файл слишком большой" }
+                output.write(buffer,0,n)
+            }
+            output.toByteArray()
+        }
+        val copy = Checkpoint.decode(bytes,true)
+        require(copy.packets.sumOf { it.mass }<=50 &&
+            copy.packets.all { abs(it.vx)<=1 && abs(it.vy)<=1 }) { "Вне диапазона модели" }
+        store.save(copy)
+        archives = store.catalog()
+        message = "Импортировано в архив · ${copy.name}"
+    }
+
+    fun duplicate(label: String) = command {
+        val copy = Checkpoint.decode(Checkpoint.encode(w),true)
+        copy.name = label.trim().take(48).ifBlank { "Копия · ${copy.id.take(6)}" }
+        copy.record("Копия ${w.id} · тик ${w.tick}")
+        store.save(copy)
+        archives = store.catalog()
+    }
+
+    fun intervene(action: String, x: Float, y: Float, species: MatterMaterial, amount: Float,
+                  heat: Float, velocity: Float) = command {
+        val before = energy()
+        if (action=="Добавить") {
+            require(w.packets.size<4800 && w.packets.sumOf { it.mass }+amount<=50) { "Достигнут предел вещества" }
+            require(w.packets.none { hypot(it.x-x,it.y-y)<it.radius }) { "Выберите свободную точку" }
+            val mass = amount.toDouble()
+            w.packets.add(Packet(w.packets.size+1,x.toDouble(),y.toDouble(),velocity.toDouble(),
+                .0,mass,mass*heat*.000001,species))
+            engine = Dynamics(w)
+        } else {
+            var affected = 0
+            for (p in w.packets) {
+                val dx = p.x-x
+                val dy = p.y-y
+                val r = hypot(dx,dy)
+                if (r>=.09) continue
+                val weight = 1-r/.09
+                when (action) {
+                    "Нагреть" -> p.heat += weight*.001*p.mass
+                    "Охладить" -> p.heat *= 1-.7*weight
+                    "Импульс" -> if (r>0) {
+                        p.vx += .05*weight*dx/r
+                        p.vy += .05*weight*dy/r
+                    }
+                }
+                p.properties()
+                affected++
+            }
+            require(affected>0) { "Здесь нет вещества" }
+        }
+        val change = energy()-before
+        w.work += change
+        w.record("Вмешательство · $action (%.3f, %.3f) ΔE %.3g".format(x,y,change))
+        rememberTick()
         dirty = true
         save()
     }

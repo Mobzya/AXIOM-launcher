@@ -85,6 +85,8 @@ internal object Checkpoint {
     }
 }
 
+internal data class Archive(val id: String,val title: String)
+
 internal class WorldStore(private val dir: File) {
     private val active = File(dir,"active")
     private fun file(id: String): File {
@@ -101,7 +103,11 @@ internal class WorldStore(private val dir: File) {
         check(dir.isDirectory || dir.mkdirs())
         if (!active.exists()) {
             check(dir.listFiles()!!.none { it.extension=="ax" }) { "Нет указателя активного мира" }
-            return switch(null,genesis(java.security.SecureRandom().nextLong()))
+            return switch(null,genesis(java.security.SecureRandom().nextLong()).apply {
+                initialEnergy = Gravity(packets).evaluate()+packets.sumOf {
+                    .5*it.mass*(it.vx*it.vx+it.vy*it.vy)+it.heat
+                }
+            })
         }
         return load(active.readText())
     }
@@ -138,6 +144,14 @@ internal class WorldStore(private val dir: File) {
         save(next)
         atomic(active,next.id.toByteArray())
         return next
+    }
+    fun size(id: String) = file(id).length()
+    fun catalog() = archives().map { id ->
+        val title = runCatching {
+            val item = load(id)
+            "${item.name} · ${item.tick/60} с · ${item.packets.size} пак."
+        }.getOrElse { "Недоступен · ${id.take(6)}" }
+        Archive(id,title)
     }
     fun archives(): List<String> = dir.listFiles()!!.filter {
         it.extension=="ax" && it.nameWithoutExtension!=active.readText()

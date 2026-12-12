@@ -210,7 +210,7 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
         }
     }
     LaunchedEffect(world.appearancePreset,world.preset,world.matchSceneAccent,AxiomColors.palette.light) {
-        AxiomColors.applyScene(if(world.continuous)world.appearancePreset else world.preset,world.matchSceneAccent)
+        AxiomColors.applyScene(if(world.continuous)world.appearancePreset else world.preset,world.matchSceneAccent,world.continuous)
     }
     var favorites by remember {
         mutableStateOf(prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet())

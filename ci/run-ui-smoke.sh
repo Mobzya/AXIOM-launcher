@@ -2,10 +2,11 @@
 set -uo pipefail
 mkdir -p ui-artifacts
 if [[ ${AXIOM_VERIFY_ONLY:-false} != true ]]; then
+    adb shell setprop log.tag.AXIOM_SIM DEBUG
     gradle --no-daemon :app:connectedDebugAndroidTest
     ui_result=$?
     adb pull /sdcard/Download/axiom-ui ui-artifacts/ || true
-    adb logcat -d -s AndroidRuntime:E AXIOM_UI:I > ui-artifacts/android-runtime.log || true
+    adb logcat -d -s AndroidRuntime:E AXIOM_UI:I AXIOM_SIM:D > ui-artifacts/android-runtime.log || true
     if (( ui_result != 0 )); then exit "$ui_result"; fi
 fi
 if [[ $# == 0 ]]; then exit 0; fi
@@ -17,6 +18,7 @@ if adb shell pm path dev.axiom.launcher | grep -q '^package:'; then
 fi
 adb install "$1"
 adb logcat -c
+adb shell setprop log.tag.AXIOM_SIM DEBUG
 adb shell am start -W -n dev.axiom.launcher/.MainActivity | tee ui-artifacts/optimized-start.txt
 grep -q '^Status: ok' ui-artifacts/optimized-start.txt
 sleep 3
@@ -33,6 +35,7 @@ fi
 adb shell dumpsys gfxinfo dev.axiom.launcher reset > /dev/null
 sleep 10
 adb shell dumpsys gfxinfo dev.axiom.launcher > ui-artifacts/optimized-warm-frame-timing.txt
+adb logcat -d -s AndroidRuntime:E AXIOM_SIM:D > ui-artifacts/optimized-runtime.log
 
 # Optional evidence from the running optimized APK.
 if timeout 40s adb shell screenrecord --time-limit 30 /sdcard/axiom-smoke.mp4; then

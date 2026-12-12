@@ -111,6 +111,7 @@ internal fun CosmicEnvironment(
     world: CosmicWorld,
     interacting: Boolean,
     searching: Boolean,
+    observatoryOpen: Boolean,
     modifier: Modifier = Modifier
 ) {
     val dim by animateFloatAsState(
@@ -197,7 +198,7 @@ internal fun CosmicEnvironment(
         }
     }
     val trailPath = remember { Path() }
-    LaunchedEffect(world, interacting, animate, reducedPower, world.maxBodies, world.matterMode,
+    LaunchedEffect(world, interacting, observatoryOpen, animate, reducedPower, world.maxBodies, world.matterMode,
         world.reducedMotion, lifecycle) {
         if (!animate) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -215,7 +216,7 @@ internal fun CosmicEnvironment(
                     delay(((remaining + 500_000L) / 1_000_000L).coerceAtLeast(1L))
                 }
             }
-            var renderPeriod = 0L
+            var renderPeriod = if (observatoryOpen) 83_333_333L else 0L
             var lastBudget=0L
             var high=0;var low=0
             var lastDisplay = 0L
@@ -229,7 +230,11 @@ internal fun CosmicEnvironment(
                     if(cost>22 || constrained){high++;low=0}else if(cost<10){low++;high=0}else{high=0;low=0}
                     if(high>=2){visualTier=(visualTier+1).coerceAtMost(2);high=0}
                     if(low>=5){visualTier=(visualTier-1).coerceAtLeast(0);low=0}
-                    renderPeriod = if (constrained || visualTier == 2) 32_000_000L else 0L
+                    renderPeriod = when {
+                        observatoryOpen -> 83_333_333L
+                        constrained || visualTier == 2 -> 32_000_000L
+                        else -> 0L
+                    }
                 }
                 if (now - lastDisplay < renderPeriod) continue
                 val frame = world.grainFrames

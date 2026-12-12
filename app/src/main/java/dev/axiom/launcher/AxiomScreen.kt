@@ -182,6 +182,8 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             withContext(Dispatchers.Default) {
                 var previous=System.nanoTime()
+                val traceTiming = android.util.Log.isLoggable("AXIOM_SIM", android.util.Log.DEBUG)
+                var nextTimingLog = previous + 2_000_000_000L
                 while(kotlinx.coroutines.currentCoroutineContext().isActive) {
                     val start=System.nanoTime()
                     if (world.timeScale == 0f) {
@@ -198,6 +200,12 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
                         else -> 13_000_000L
                     }
                     world.step(dt, maxSubsteps = if (dense) 5 else 4, budgetNanos = budget)
+                    if (traceTiming && start >= nextTimingLog) {
+                        android.util.Log.d("AXIOM_SIM", "elapsed=${world.elapsed} scale=${world.timeScale} " +
+                            "dtMs=${dt * 1000} workerMs=${world.physicsCostMs} gravityMs=${world.gravityCostMs} " +
+                            "contactsMs=${world.contactCostMs} grains=${world.grainFrames.current.size / 4}")
+                        nextTimingLog = start + 2_000_000_000L
+                    }
                     delay(((period-(System.nanoTime()-start))/1_000_000L).coerceAtLeast(1L))
                 }
             }
@@ -456,6 +464,7 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
                 world = world,
                 interacting = searching || observatoryOpen,
                 searching = searching,
+                observatoryOpen = observatoryOpen,
                 modifier = Modifier.fillMaxSize()
             )
         }

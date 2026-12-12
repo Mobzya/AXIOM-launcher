@@ -42,8 +42,8 @@ class ObservatoryUiTest {
             snapshot("01-home")
             click("Космос")
             assertTrue(visible("Живая вселенная"))
-            val measurementStart = android.os.SystemClock.elapsedRealtime()
             click("Сохранить мир")
+            val measurementStart = android.os.SystemClock.elapsedRealtime()
             android.os.SystemClock.sleep(1200)
             val a=store.open()!!
             android.os.SystemClock.sleep(6000)
@@ -53,13 +53,14 @@ class ObservatoryUiTest {
             assertEquals(a.id,b.id)
             assertTrue("Physics stopped: ${a.elapsed} -> ${b.elapsed}",b.elapsed>a.elapsed+1)
             android.os.SystemClock.sleep(10_000)
-            val measurementEnd = android.os.SystemClock.elapsedRealtime()
             click("Сохранить мир")
+            val measurementEnd = android.os.SystemClock.elapsedRealtime()
             android.os.SystemClock.sleep(1500)
             val later = store.open()!!
             val wallSeconds = (measurementEnd - measurementStart) / 1000.0
             val simSeconds = later.elapsed - a.elapsed
-            android.util.Log.i("AXIOM_UI", "simulationSeconds=$simSeconds wallSeconds=$wallSeconds ratio=${simSeconds / wallSeconds}")
+            android.util.Log.i("AXIOM_UI", "simulationSeconds=$simSeconds wallSeconds=$wallSeconds " +
+                "ratio=${simSeconds / wallSeconds} seed=${a.seed} grains=${a.particles.heat.size}->${later.particles.heat.size}")
             assertEquals(a.id, later.id)
             assertTrue("Simulation stopped during extended observation", later.elapsed > b.elapsed + 1)
             click("Пауза")

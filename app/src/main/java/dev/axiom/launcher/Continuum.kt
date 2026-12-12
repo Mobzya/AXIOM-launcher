@@ -87,9 +87,14 @@ internal class Continuum(val w: LivingWorld, val grid: Neighbors) {
         var remaining = DT
         while (remaining>1e-12) {
             var dt = remaining
+            // Relative motion determines contacts. Removing a shared translation
+            // avoids needless tiny steps when a cloud drifts across the world.
+            val reference=p.firstOrNull()
+            val vx0=reference?.vx ?: 0.0; val vy0=reference?.vy ?: 0.0
             for (a in p) {
-                val speed = sqrt(a.vx*a.vx+a.vy*a.vy)
-                dt = min(dt,.65*a.radius/(speed+1e-12))
+                val dx=a.vx-vx0; val dy=a.vy-vy0
+                val speed=sqrt(dx*dx+dy*dy)
+                dt = min(dt,.325*a.radius/(speed+1e-12))
             }
             for (a in p) {
                 a.x += .5*dt*a.vx

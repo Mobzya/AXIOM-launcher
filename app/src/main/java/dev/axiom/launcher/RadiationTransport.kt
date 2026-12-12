@@ -27,6 +27,10 @@ internal class RadiationTransport {
             sources.clear()
         }
         if(w.tick%6L!=0L) return
+        if(w.tick%60L==0L && doses.isNotEmpty()) {
+            val owners=w.packets.mapTo(HashSet<Int>()) { it.owner }
+            doses.keys.retainAll(owners)
+        }
         val h=dt*6
         val entries=doses.entries.iterator()
         while(entries.hasNext()) {

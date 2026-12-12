@@ -64,6 +64,15 @@ internal class FreeMatterGravity(private val epsilon:Double=.045,private val the
             return -g*a.mass*mass[node]/sqrt(r2)
         }
         if(leaf){
+            // Near-coincident leaves need no quadratic repeated exact sums.
+            // Subtract the target mass from the aggregate, including its COM.
+            if(width[node]<1e-8 && hi[node]-lo[node]>12){
+                val m=mass[node]-(if(contains)a.mass.toDouble() else 0.0)
+                if(m<=0)return 0.0
+                val x=dx*mass[node]/m;val y=dy*mass[node]/m
+                val d2=x*x+y*y+soft2;val d=sqrt(d2);val f=g*m/(d2*d)
+                ax[i]+=f*x;ay[i]+=f*y;return -g*a.mass*m/d
+            }
             var e=0.0
             for(k in lo[node] until hi[node]){
                 val j=order[k];if(i==j)continue
@@ -78,6 +87,7 @@ internal class FreeMatterGravity(private val epsilon:Double=.045,private val the
         return e
     }
     fun evaluate(p:List<SandGrain>,g:Double,fx:DoubleArray?=null,fy:DoubleArray?=null):Double{
+        if(g==0.0 || p.size<2)return 0.0
         ensure(p.size);count=0;nodes=0
         for(i in p.indices)if(p[i].owner<0){order[count++]=i;ax[i]=0.0;ay[i]=0.0}
         if(count<2)return 0.0

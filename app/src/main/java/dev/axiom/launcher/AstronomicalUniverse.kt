@@ -1362,7 +1362,7 @@ internal class AstronomicalUniverse {
                         val support = if (continuumPhysics && fraction == 1.0 &&
                             !p.material.gas && !q.material.gas)
                             ((radii * .99 - r) * .24 / h).coerceIn(0.0, .055) else 0.0
-                        if (closing < support) {
+                        if (closing < (if(continuumPhysics)0.0 else support)) {
                             val e = when {
                                 p.material == MatterMaterial.MAGMA ||
                                     q.material == MatterMaterial.MAGMA ||
@@ -1381,7 +1381,8 @@ internal class AstronomicalUniverse {
                             }
                             // Positional packing handles penetration; a velocity bias must
                             // never create normal kinetic energy from a stationary contact.
-                            val outgoing = if(continuumPhysics) max(-e*closing,support).coerceIn(closing.coerceAtLeast(0.0),abs(closing)) else max(-e * closing, support)
+                            val restitution=if(continuumPhysics && p.owner>=0 && p.owner==q.owner && !p.material.gas && !q.material.gas)e*.35*(abs(closing)/.06).coerceIn(0.0,1.0) else e
+                            val outgoing=if(continuumPhysics)-restitution*closing else max(-e*closing,support)
                             val impulse = (outgoing - closing) / (invA + invB)
                             p.vx = (p.vx-impulse*invA*nx).toFloat()
                             p.vy = (p.vy-impulse*invA*ny).toFloat()

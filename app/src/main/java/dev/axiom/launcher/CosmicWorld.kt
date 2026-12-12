@@ -524,7 +524,7 @@ internal class CosmicWorld(
             if(bodies.size>=maxBodies || sand.grains.size+12>matterMode.maxParticles)return
             val body=CelestialBody(idSequence++,1,.08f+random.nextFloat()*.42f,1f,
                 .04f+random.nextFloat()*.92f,
-                if(wallsEnabled)viewport.screenBounds().top+.025f else -.08f,
+                if(wallsEnabled || continuous)viewport.screenBounds(0f).top+.06f else -.08f,
                 (random.nextFloat()-.5f)*.1f,.11f+random.nextFloat()*.13f,
                 lifetime=3600f,material=if(random.nextBoolean())MatterMaterial.IRON else MatterMaterial.ICE,
                 temperature=180f,nature=CelestialNature.ASTEROID)
@@ -535,6 +535,7 @@ internal class CosmicWorld(
     private fun seedStartingMatter() {
         sand.clear()
         sand.updateMode(matterMode)
+        sand.configureGravity(gravity)
         bodies.forEach { body ->
             sand.seed(body, if(continuous) (if(matterMode==MatterMode.DETAILED) 220 else 95) else presetGrainCount(preset, body, matterMode))
         }
@@ -827,6 +828,7 @@ internal class CosmicWorld(
     fun updateGravity(value: Float) {
         if (value.isFinite()) {
             gravity = value.coerceIn(.25f, 2.2f)
+            sand.configureGravity(gravity)
             learner = GravityLearner(); learning = LearningReading()
             observationBefore = emptyList()
         }
@@ -838,7 +840,10 @@ internal class CosmicWorld(
         if (bodies.size >= maxBodies || sand.grains.size >= matterMode.maxParticles) return
         val corner = random.nextInt(4)
         val spread = random.nextFloat() * .17f - .085f
-        val (x, y) = when (corner) {
+        val (x, y) = if(continuous) {
+            val bounds=viewport.screenBounds(0f)
+            (if(corner%2==0)bounds.left+.065f else bounds.right-.065f) to (if(corner<2)bounds.top+.065f else bounds.bottom-.065f)
+        } else when (corner) {
             0 -> -.09f to -.07f
             1 -> 1.09f to -.07f
             2 -> -.09f to 1.07f
@@ -1067,7 +1072,7 @@ internal class CosmicWorld(
                 sand.grains.size + grainsPerMeteor >
                     matterMode.maxParticles) return@repeat
             val x = .10f + random.nextFloat() * .80f
-            val y = -.055f - k * .042f
+            val y = if(continuous)viewport.screenBounds(0f).top+.06f+k*.025f else -.055f - k * .042f
             val body = CelestialBody(
                 id = idSequence++, kind = 1,
                 mass = when (intensity) {
@@ -1490,7 +1495,7 @@ internal class CosmicWorld(
     }
     private fun restoreWorld(s:ObservatorySnapshot) {
         resetSystems();worldId=s.id;worldSeed=s.seed;elapsed=s.elapsed;timeScale=s.speed;idSequence=s.nextBody;eventSerial=s.eventSerial
-        gravity=s.gravity;sand.restore(s.particles);bodies=s.bodies;previousBodies=bodies
+        gravity=s.gravity;sand.configureGravity(gravity);sand.restore(s.particles);bodies=s.bodies;previousBodies=bodies
         ecosystem.restore(s.life);civilization=ecosystem.reading;quantum.restore(s.quantum);quantumReading=quantum.reading
         episode=s.episode;radiationDose.putAll(s.radiation);doseSerial=s.doseSerial;exposedBodies.addAll(s.exposed)
         eventHistory=s.history;escapedMass=s.escapedMass;escapedHeat=s.escapedHeat;learner.restore(s.learner);learning=learner.reading

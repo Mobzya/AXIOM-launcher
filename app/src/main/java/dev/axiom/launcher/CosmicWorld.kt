@@ -510,7 +510,7 @@ internal class CosmicWorld(
         lifeTimer+=h
         if(lifeTimer>=.05f) {
             val duration=lifeTimer;lifeTimer=0f
-            if (!radiativeClimate && civilizationConfig.mode == LifeMode.OFF) return
+            if (!continuous && !radiativeClimate && civilizationConfig.mode == LifeMode.OFF) return
             var latest=sand.summarizeBodies(bodies)
             if(radiativeClimate) {
                 sand.exchangeStellarRadiation(latest,duration)
@@ -1481,7 +1481,7 @@ internal class CosmicWorld(
             val gas=group.sumOf {if(it.material.gas) it.mass.toDouble() else 0.0}/body.mass
             val type=when {gas>.55 && body.temperature>2300 && body.mass>.4f -> StellarClass.STAR;gas>.60 -> StellarClass.CLOUD;else->StellarClass.PLANET}
             if(type==StellarClass.STAR) {
-                val fuel=stellarFuel.getOrPut(body.id){group.sumOf{if(it.material==MatterMaterial.HYDROGEN || it.material==MatterMaterial.PLASMA)it.mass.toDouble() else 0.0}}
+                val fuel=stellarFuel.getOrPut(body.id){group.sumOf{it.mass*MixtureChemistry.hydrogenFraction(it)}}
                 val used=min(fuel,body.mass*.0008*dt*(body.temperature/3000f).coerceIn(.5f,3f))
                 stellarFuel[body.id]=fuel-used
                 // Fuel is an explicit effective reservoir: record heat added to the existing grains.

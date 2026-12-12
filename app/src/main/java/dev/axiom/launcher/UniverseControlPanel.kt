@@ -378,6 +378,12 @@ private fun ObservationPage(world:CosmicWorld,onLab:(LabKind)->Unit,onPersist:()
         Text("При ударах движение переходит в тепло. Стены, создание объектов, события и смена G меняют условия эксперимента.",
             color=AX_GRAY,fontSize=12.sp,lineHeight=18.sp)
     }
+    if(world.continuous)NoteCard("Физические поля") {
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            for(mode in ScienceField.entries)Choice(mode.title,world.scienceField==mode){world.selectScienceField(mode)}
+        }
+        Text("Карта рассчитывается на сетке 48×48; масштаб экрана не меняется. Яркость относительная.",color=AX_GRAY,fontSize=11.sp)
+    }
     if(world.continuous)NoteCard("Биосферы · магнитная защита · зонды") {
         val d=world.discoveries
         Text("Активные биосферы: "+d.biospheres.count{it.biomass>0}+" · зонды: "+d.probes.size+" · измерения: "+d.readings.size,color=AX_WHITE,fontSize=13.sp)

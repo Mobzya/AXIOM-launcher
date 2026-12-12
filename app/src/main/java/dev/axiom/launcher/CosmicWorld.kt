@@ -284,7 +284,7 @@ internal class CosmicWorld(
         val waves:Int,val waveAt:Float,val mergers:List<CompactMerger>,val mergerCount:Int,
         val flashes: List<ContactFlash>, val lastFlash: Float,
         val escapedMass:Double,val escapedHeat:Double,val fuel:Map<Int,Double>,val causal:Float,
-        val randomState:Long,val lifeState:Long,val quantumState:Long,val learner:GravityLearner.Snapshot,val fronts:List<ThermalFront>)
+        val randomState:Long,val lifeState:Long,val quantumState:Long,val learner:GravityLearner.Snapshot,val fronts:List<ThermalFront>,val discovery:DiscoveryState)
     private val replayMeta = ArrayDeque<ReplayMeta>(32)
 
     @Synchronized
@@ -375,6 +375,9 @@ internal class CosmicWorld(
     private val exposedBodies=HashSet<Int>()
     private var meteorWaves=0
     private var nextMeteorWave=0f
+    private val discovery=LivingDiscovery()
+    var discoveries by mutableStateOf(DiscoveryState());private set
+    var habitats by mutableStateOf<List<Habitat>>(emptyList());private set
     var thermalFronts by mutableStateOf<List<ThermalFront>>(emptyList())
         private set
     var compactMergers by mutableStateOf<List<CompactMerger>>(emptyList())
@@ -444,7 +447,7 @@ internal class CosmicWorld(
         quantum.restore(QuantumExperiment().snapshot());quantumReading=quantum.reading
         radiationDose.clear();doseSerial=-1;exposedBodies.clear()
         meteorWaves=0;nextMeteorWave=0f;accretionLight=emptyMap()
-        compactMergers=emptyList();compactMergerCount=0;thermalFronts=emptyList()
+        compactMergers=emptyList();compactMergerCount=0;thermalFronts=emptyList();discovery.restore(DiscoveryState());discoveries=discovery.state;habitats=emptyList()
     }
     private fun advanceSystems(h:Float) {
         if(compactMergers.isNotEmpty())compactMergers=compactMergers.map {it.copy(age=it.age+h)}.filter {it.age<it.duration}
@@ -508,10 +511,16 @@ internal class CosmicWorld(
                 sand.exchangeStellarRadiation(latest,duration)
                 if (civilizationConfig.mode != LifeMode.OFF) latest=sand.summarizeBodies(bodies)
             }
+            if(continuous) {
+                val notes=discovery.step(duration,elapsed,latest,sand.grains,radiationDose,civilization.colonies,gravity,viewport.screenBounds(0f),civilizationConfig.mode!=LifeMode.OFF)
+                discoveries=discovery.state;habitats=discovery.habitats
+                if(notes.isNotEmpty())eventHistory=(eventHistory+notes).takeLast(10)
+            }
             if(civilizationConfig.mode==LifeMode.OFF)return
+            val shielded=if(continuous) radiationDose.mapValues{(id,dose)->dose*(1-(habitats.firstOrNull{it.id==id}?.shielding ?: 0.0)).toFloat()} else radiationDose
             val detonations=ecosystem.step(duration,latest,gravity,
                 if(learningEnabled && learning.samples>=24)learning.gravity.toFloat().coerceIn(.25f,2.2f) else 1f,
-                radiationDose,civilizationConfig,learningEnabled,
+                shielded,civilizationConfig,learningEnabled,
                 if(wallsEnabled || continuous)viewport.screenBounds() else SpaceBounds(-2f,-2f,3f,3f),
                 if((wallsEnabled || continuous) && clockWallsEnabled)clockObstacle else null,bounce=wallsEnabled,openBoundary=continuous)
             for(bomb in detonations)sand.disruptBody(bomb.bodyId,bomb.energy)
@@ -1344,7 +1353,7 @@ internal class CosmicWorld(
         radiationDose.clear();radiationDose.putAll(meta.radiation)
         doseSerial=meta.doseSerial;exposedBodies.clear();exposedBodies.addAll(meta.exposed)
         meteorWaves=meta.waves;nextMeteorWave=meta.waveAt
-        compactMergers=meta.mergers;compactMergerCount=meta.mergerCount;thermalFronts=meta.fronts
+        compactMergers=meta.mergers;compactMergerCount=meta.mergerCount;thermalFronts=meta.fronts;discovery.restore(meta.discovery);discoveries=discovery.state;habitats=discovery.sample(bodies,sand.grains,radiationDose)
         collisionFlashes = meta.flashes; lastFlashAt = meta.lastFlash
         escapedMass=meta.escapedMass;escapedHeat=meta.escapedHeat;stellarFuel.clear();stellarFuel.putAll(meta.fuel);nextCausalCheck=meta.causal
         worldRandom.state=meta.randomState;lifeRandom.state=meta.lifeState;quantumRandom.state=meta.quantumState
@@ -1489,7 +1498,7 @@ internal class CosmicWorld(
         val disk=store ?: return true
         if(!canSave)return false
         return try {
-            disk.save(ObservatorySnapshot(worldId,worldSeed,elapsed,timeScale,idSequence,eventSerial,sand.snapshot(),bodies,ecosystem.snapshot(),quantum.snapshot(),episode,radiationDose.toMap(),doseSerial,exposedBodies.toSet(),eventHistory,escapedMass,escapedHeat,gravity,learner.snapshot(),stellarFuel.toMap(),worldRandom.state,lifeRandom.state,quantumRandom.state,meteorWaves,nextMeteorWave,nextCausalCheck,compactMergers,compactMergerCount,accretionLight,thermalFronts))
+            disk.save(ObservatorySnapshot(worldId,worldSeed,elapsed,timeScale,idSequence,eventSerial,sand.snapshot(),bodies,ecosystem.snapshot(),quantum.snapshot(),episode,radiationDose.toMap(),doseSerial,exposedBodies.toSet(),eventHistory,escapedMass,escapedHeat,gravity,learner.snapshot(),stellarFuel.toMap(),worldRandom.state,lifeRandom.state,quantumRandom.state,meteorWaves,nextMeteorWave,nextCausalCheck,compactMergers,compactMergerCount,accretionLight,thermalFronts,discovery.state))
             archiveIds=disk.archiveIds().filter {it!=worldId};saveMessage="Мир сохранён";true
         } catch(e:Exception){saveMessage="Ошибка сохранения: ${e.message}";false}
     }
@@ -1501,7 +1510,7 @@ internal class CosmicWorld(
         eventHistory=s.history;escapedMass=s.escapedMass;escapedHeat=s.escapedHeat;learner.restore(s.learner);learning=learner.reading
         stellarFuel.clear();stellarFuel.putAll(s.stellarFuel);nextCausalCheck=s.nextCausal
         worldRandom.state=s.randomState;lifeRandom.state=s.lifeState;quantumRandom.state=s.quantumState
-        meteorWaves=s.waves;nextMeteorWave=s.waveAt;compactMergers=s.compactMergers;compactMergerCount=s.mergerCount;accretionLight=s.accretion;thermalFronts=s.fronts
+        meteorWaves=s.waves;nextMeteorWave=s.waveAt;compactMergers=s.compactMergers;compactMergerCount=s.mergerCount;accretionLight=s.accretion;thermalFronts=s.fronts;discovery.restore(s.discovery);discoveries=discovery.state;habitats=discovery.sample(bodies,sand.grains,radiationDose)
         accumulator=0.0;observationBefore=emptyList();trails=emptyMap();clearReplay();publishGrains(discontinuity=true);observeWorld(.12f);sceneRevision++
     }
     @Synchronized fun branchWorld() {
@@ -1612,7 +1621,7 @@ internal class CosmicWorld(
             particleReplay.addLast(sand.snapshot())
             replayMeta.addLast(ReplayMeta(elapsed,episode,idSequence,eventAt,spawnAt,ecosystem.snapshot(),quantum.snapshot(),
                 radiationDose.toMap(),doseSerial,exposedBodies.toSet(),meteorWaves,nextMeteorWave,compactMergers,compactMergerCount,
-                collisionFlashes,lastFlashAt,escapedMass,escapedHeat,stellarFuel.toMap(),nextCausalCheck,worldRandom.state,lifeRandom.state,quantumRandom.state,learner.snapshot(),thermalFronts))
+                collisionFlashes,lastFlashAt,escapedMass,escapedHeat,stellarFuel.toMap(),nextCausalCheck,worldRandom.state,lifeRandom.state,quantumRandom.state,learner.snapshot(),thermalFronts,discovery.state))
             if (replayBuffer.size > historyCapacity) {
                 replayBuffer.removeFirst(); replayMeta.removeFirst()
             }

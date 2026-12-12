@@ -1442,9 +1442,15 @@ internal class AstronomicalUniverse {
         }
         if (continuumPhysics && deepContacts > grains.size / 16) {
             contactSize = max(.001, 2 * maxRadius)
-            repeat(if (deepContacts > grains.size / 2) 3 else 1) { pass ->
-                contactStart = ((contactStart.toLong() + 67 + pass * 113) % grains.size).toInt()
-                relaxPacking()
+            // Dense islands need several local constraint sweeps. Never
+            // multiply gravity evaluations or repeat restitution/chemistry.
+            // Exit early once severe penetration is gone.
+            val maxPasses=if(deepContacts>grains.size/2) {
+                if(grains.size>=1800) 10 else 5
+            } else if(grains.size>=1800) 4 else 2
+            for(pass in 0 until maxPasses){
+                contactStart=((contactStart.toLong()+67+pass*113)%grains.size).toInt()
+                if(relaxPacking()<=grains.size/64)break
             }
         }
         lastContactMs = (System.nanoTime()-beginning)/1e6
@@ -1482,8 +1488,9 @@ internal class AstronomicalUniverse {
 
     /** Extra position-only iterations in highly compressed islands. Restitution,
      * pressure and heat conduction have already run once for the time step. */
-    private fun relaxPacking() {
+    private fun relaxPacking():Int {
         indexContacts()
+        var deep=0
         for (rank in grains.indices) {
             val i = contactIndex(rank)
             val p = grains[i]
@@ -1505,13 +1512,15 @@ internal class AstronomicalUniverse {
                     val r2 = dx * dx + dy * dy
                     if (r2 >= target * target) continue
                     val r = sqrt(r2)
+                    if(target-r>target*.10)deep++
                     val direction = if (r <= 1e-7) overlapDirection(p, q) else 0
                     val nx = if (r > 1e-7) dx / r else overlapNormalX[direction]
                     val ny = if (r > 1e-7) dy / r else overlapNormalY[direction]
-                    separateContact(p, q, nx, ny, 1.0 / p.mass, 1.0 / q.mass, r, .88 * (target - r))
+                    separateContact(p, q, nx, ny, 1.0 / p.mass, 1.0 / q.mass, r, .94 * (target - r))
                 }
             }
         }
+        return deep
     }
 
     fun step(dt: Float, gravity: Float,

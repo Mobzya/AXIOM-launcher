@@ -20,6 +20,9 @@ internal class Camera {
     var center by mutableStateOf(Offset.Zero)
     var field by mutableIntStateOf(0)
     var glow by mutableStateOf(true)
+    var trails by mutableStateOf(true)
+    var vectors by mutableStateOf(false)
+    var reducedMotion by mutableStateOf(false)
     fun reset() { zoom = 1f; center = Offset.Zero }
     fun transform(focus: Offset, pan: Offset, change: Float, unit: Float) {
         val old = zoom
@@ -54,7 +57,7 @@ private class PointLayer(light: Boolean) {
         val scale = min(w,h)*cam.zoom
         val tx = w*.5f-cam.center.x*scale
         val ty = h*.5f-cam.center.y*scale
-        val f = ((now-b.stamp).toFloat()/max(1L,b.stamp-a.stamp)).coerceIn(0f,1f)
+        val f = if(cam.reducedMotion) 1f else ((now-b.stamp).toFloat()/max(1L,b.stamp-a.stamp)).coerceIn(0f,1f)
         val p = b.values
         val old = a.values
         lengths.fill(0)
@@ -116,9 +119,10 @@ internal fun CosmicEnvironment(world: UniverseSession,cam: Camera,search: Boolea
     }
     val layer = remember(light) { PointLayer(light) }
     val formula = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val orbitPath=remember { androidx.compose.ui.graphics.Path() }
     val dim by animateFloatAsState(if (search) .24f else 1f,label="sky")
     var stamp by remember { mutableLongStateOf(System.nanoTime()) }
-    LaunchedEffect(world,search,world.detailed,inspect) {
+    LaunchedEffect(world,search,world.detailed,inspect,cam.reducedMotion) {
         var before = System.nanoTime()
         while (true) {
             val time = withFrameNanos { it }
@@ -129,7 +133,7 @@ internal fun CosmicEnvironment(world: UniverseSession,cam: Camera,search: Boolea
             }
             before = time
             stamp = time
-            if (search) delay(50) else if (!world.detailed && !inspect) delay(20)
+            if(cam.reducedMotion) delay(100) else if (search) delay(50) else if (!world.detailed && !inspect) delay(20)
             if (world.stats.speed==0f && !math.active) delay(150)
         }
     }
@@ -152,6 +156,32 @@ internal fun CosmicEnvironment(world: UniverseSession,cam: Camera,search: Boolea
                     target.set(cx-half,cy-half*1.5f,cx+half,cy+half*1.5f)
                     imagePaint.alpha = if (inspect) 255 else 175
                     drawContext.canvas.nativeCanvas.drawBitmap(image,null,target,imagePaint)
+                }
+            }
+        }
+        if(!search && cam.field==0 && (cam.trails || cam.vectors)) {
+            val scale=size.minDimension*cam.zoom
+            fun point(x:Float,y:Float)=Offset(size.width*.5f+(x-cam.center.x)*scale,size.height*.5f+(y-cam.center.y)*scale)
+            val trace=if(light) androidx.compose.ui.graphics.Color(0xff56717e) else androidx.compose.ui.graphics.Color(0xff9cb7ca)
+            val arrows=if(light) androidx.compose.ui.graphics.Color(0xff4b9d91) else androidx.compose.ui.graphics.Color(0xff9de4d0)
+            for(track in world.orbitVisuals) {
+                if(cam.trails && track.points.size>1) {
+                    orbitPath.reset()
+                    val start=point(track.points.first().x,track.points.first().y)
+                    orbitPath.moveTo(start.x,start.y)
+                    for(k in 1 until track.points.size) { val t=track.points[k];val p=point(t.x,t.y);orbitPath.lineTo(p.x,p.y) }
+                    drawPath(orbitPath,trace.copy(alpha=.24f*dim),style=androidx.compose.ui.graphics.drawscope.Stroke(.9f))
+                }
+                if(cam.vectors) {
+                    val start=point(track.x,track.y);val direction=Offset(track.vx,track.vy)
+                    val norm=direction.getDistance()
+                    if(norm>1e-6f) {
+                        val unit=direction/norm;val end=start+unit*(norm*scale*.6f).coerceIn(5f,60f)
+                        val wing=Offset(-unit.y,unit.x)
+                        drawLine(arrows.copy(alpha=.65f*dim),start,end,1.1f)
+                        drawLine(arrows.copy(alpha=.65f*dim),end,end-unit*5f+wing*3f,1.1f)
+                        drawLine(arrows.copy(alpha=.65f*dim),end,end-unit*5f-wing*3f,1.1f)
+                    }
                 }
             }
         }

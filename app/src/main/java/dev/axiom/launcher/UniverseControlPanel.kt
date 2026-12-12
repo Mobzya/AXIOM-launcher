@@ -52,7 +52,7 @@ internal fun BoxScope.UniverseControlPanel(world: UniverseSession,cam: Camera,cl
             Action("Закрыть",click=close)
         }
         Row(Modifier.horizontalScroll(rememberScrollState())) {
-            listOf("Мир","Время","Анализ","История","Материя").forEachIndexed { index,title ->
+            listOf("Мир","Время","Анализ","История","Материя","Жизнь").forEachIndexed { index,title ->
                 Action(title,tab==index) { tab=index }
             }
         }
@@ -137,6 +137,14 @@ internal fun BoxScope.UniverseControlPanel(world: UniverseSession,cam: Camera,cl
                         Slider(heat,{ heat=it },valueRange=10f..4000f)
                         Slider(velocity,{ velocity=it },valueRange=-.15f.. .15f)
                         Action("Добавить пакет") { world.intervene("Добавить",cam.center.x,cam.center.y,species,mass,heat,velocity) }
+                    }
+                    5 -> {
+                        val life=s.civilization
+                        Action(if(s.lifeEnabled) "Приостановить жизнь" else "Продолжить эволюцию",s.lifeEnabled) { world.toggleLife() }
+                        Text("Колонии ${life.colonies.size} · корабли ${life.ships.size} · вымирания ${life.extinct}",color=AX_WHITE)
+                        Text("Поселения ${life.settlements} · перехваты ${life.interceptions} · промахи ${life.misses}",color=AX_GRAY,fontSize=12.sp)
+                        for(c in life.colonies) Text("${civilizationNames[c.faction]} · AX-${c.bodyId} · население ${c.population.toLong()} · технологии %.2f".format(c.technology),color=AX_WHITE,fontSize=12.sp)
+                        for(line in life.history.asReversed()) Text(line,color=AX_GRAY,fontSize=12.sp)
                     }
                     3 -> {
                         if (s.history.isEmpty()) Text("Устойчивые скопления пока не обнаружены",color=AX_GRAY)

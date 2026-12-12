@@ -153,6 +153,13 @@ internal fun BoxScope.UniverseControlPanel(world: UniverseSession,cam: Camera,cl
                         Action(if(s.lifeEnabled) "Приостановить жизнь" else "Продолжить эволюцию",s.lifeEnabled) { world.toggleLife() }
                         Text("Колонии ${life.colonies.size} · корабли ${life.ships.size} · вымирания ${life.extinct}",color=AX_WHITE)
                         Text("Поселения ${life.settlements} · перехваты ${life.interceptions} · промахи ${life.misses}",color=AX_GRAY,fontSize=12.sp)
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            Action("Колонизация",s.lifeConfig.colonization) { world.configureLife("colonization") }
+                            Action("Защита",s.lifeConfig.defense) { world.configureLife("defense") }
+                            Action("Маршруты",s.lifeConfig.routes) { world.configureLife("routes") }
+                            Action("Обучение",s.lifeLearning) { world.configureLife("learning") }
+                            Action("Темп ${s.lifeConfig.pace}×") { world.configureLife("pace") }
+                        }
                         for(c in life.colonies) Text("${civilizationNames[c.faction]} · AX-${c.bodyId} · население ${c.population.toLong()} · технологии %.2f".format(c.technology),color=AX_WHITE,fontSize=12.sp)
                         for(line in life.history.asReversed()) Text(line,color=AX_GRAY,fontSize=12.sp)
                     }

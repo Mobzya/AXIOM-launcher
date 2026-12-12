@@ -15,7 +15,8 @@ internal data class Readings(
     val balance: Double = .0, val radiated: Double = .0, val angular: Double = .0,
     val objects: List<ObjectInfo> = emptyList(), val created: Long = 0, val bytes: Long = 0,
     val civilization: CivilizationReading = CivilizationReading(), val lifeEnabled: Boolean = true,
-    val learning: LearningReading = LearningReading(), val quantum: QuantumReading = QuantumReading()
+    val learning: LearningReading = LearningReading(), val quantum: QuantumReading = QuantumReading(),
+    val lifeConfig: CivilizationConfig = CivilizationConfig(), val lifeLearning:Boolean = true
 )
 
 internal class UniverseSession(dir: File) {
@@ -100,7 +101,7 @@ internal class UniverseSession(dir: File) {
             w.speed.toFloat(),w.gravity.toFloat(),w.history.toList(),cost,
             if (w.speed==.0) 0f else tps,clock.backlog,clock.dropped,w.live,w.saved,
             energy()+w.emitted-w.work-w.initialEnergy,w.emitted,
-            w.packets.sumOf { it.mass*(it.x*it.vy-it.y*it.vx) },w.inspect(),w.created,store.size(w.id),w.civilization.reading,w.lifeEnabled,w.gravityLearner.reading,w.quantum.reading)
+            w.packets.sumOf { it.mass*(it.x*it.vy-it.y*it.vx) },w.inspect(),w.created,store.size(w.id),w.civilization.reading,w.lifeEnabled,w.gravityLearner.reading,w.quantum.reading,w.lifeConfig,w.lifeLearning)
     }
 
     private fun rememberTick() {
@@ -191,6 +192,17 @@ internal class UniverseSession(dir: File) {
         rememberTick();dirty=true;save()
     }
     fun quantumReset() = command { w.quantum.resetSuperposition(); rememberTick();dirty=true;save() }
+    fun configureLife(key:String) = command {
+        w.lifeConfig=when(key) {
+            "colonization" -> w.lifeConfig.copy(colonization=!w.lifeConfig.colonization)
+            "defense" -> w.lifeConfig.copy(defense=!w.lifeConfig.defense)
+            "routes" -> w.lifeConfig.copy(routes=!w.lifeConfig.routes)
+            "pace" -> w.lifeConfig.copy(pace=when(w.lifeConfig.pace) { .5f->1f; 1f->2f; 2f->3f; else->.5f })
+            else -> w.lifeConfig
+        }
+        if(key=="learning") w.lifeLearning=!w.lifeLearning
+        rememberTick();dirty=true;save()
+    }
     fun toggleLife() = command {
         w.lifeEnabled = !w.lifeEnabled
         w.record(if(w.lifeEnabled) "Эволюция жизни включена" else "Эволюция жизни приостановлена")

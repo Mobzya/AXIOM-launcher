@@ -119,7 +119,7 @@ internal class CivilizationSimulation(private val random:Random=Random(725)) {
 
     fun step(dt:Float,bodies:List<CelestialBody>,gravity:Float,estimatedGravity:Float,
         radiation:Map<Int,Float>,config:CivilizationConfig,learning:Boolean,
-        bounds:SpaceBounds=SpaceBounds(),clock:ClockObstacle?=null,bounce:Boolean=false):List<Detonation> {
+        bounds:SpaceBounds=SpaceBounds(),clock:ClockObstacle?=null,bounce:Boolean=false,openBoundary:Boolean=false):List<Detonation> {
         if(dt<=0 || !dt.isFinite() || config.mode==LifeMode.OFF)return emptyList()
         val h=dt*config.pace.coerceIn(.5f,3f)
         val climates=bodies.associate {it.id to climate(it,bodies,(radiation[it.id] ?: 0f).toDouble())}
@@ -214,8 +214,9 @@ internal class CivilizationSimulation(private val random:Random=Random(725)) {
                 if(py>bounds.bottom-r && vy>0){py=2*(bounds.bottom-r)-py;vy=-vy}
             }
             clock?.collide(px,py,vx,vy,.0015f)?.let {px=it.x;py=it.y;vx=it.vx;vy=it.vy}
-            if(!px.isFinite() || !py.isFinite() || px<bounds.left-.3 || px>bounds.right+.3 ||
-                py<bounds.top-.3 || py>bounds.bottom+.3){lose(ship,target,learning);continue}
+            val margin=if(openBoundary) .0015f else .3f
+            if(!px.isFinite() || !py.isFinite() || px<bounds.left-margin || px>bounds.right+margin ||
+                py<bounds.top-margin || py>bounds.bottom+margin){lose(ship,target,learning);continue}
             val rx0=ship.x-(target.x-target.vx*h);val ry0=ship.y-(target.y-target.vy*h)
             val rx1=px-target.x;val ry1=py-target.y
             val sx=rx1-rx0;val sy=ry1-ry0

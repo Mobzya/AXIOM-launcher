@@ -92,9 +92,11 @@ internal data class AxiomPalette(
 internal object AxiomColors {
     var sceneAccent by mutableStateOf<Color?>(null)
         private set
-    fun applyScene(preset:CosmicPreset,matched:Boolean) {
+    private val cosmicTints=listOf(Color(0xffa3d5cf),Color(0xff9bcfe5),Color(0xffc5b0e4),Color(0xffe1bd9a),Color(0xffa6d8b5),Color(0xffd5a5bb),Color(0xffa4b9e8),Color(0xffd3d5a0))
+    fun appearanceTint(preset:CosmicPreset)=cosmicTints[preset.ordinal%cosmicTints.size]
+    fun applyScene(preset:CosmicPreset,matched:Boolean,appearanceOnly:Boolean=false) {
         if(!matched){sceneAccent=null;return}
-        val color=when(preset) {
+        val color=if(appearanceOnly)appearanceTint(preset) else when(preset) {
             CosmicPreset.LIVING_SYSTEM,CosmicPreset.ASTEROID_CORRIDOR -> Color(0xffa6d8b5)
             CosmicPreset.BLACK_HOLE_NURSERY,CosmicPreset.PULSAR_REEF,CosmicPreset.ROCHE_PASSAGE -> Color(0xffc5b0e4)
             CosmicPreset.QUANTUM_SHORES,CosmicPreset.BLUE_NEBULA,CosmicPreset.FROZEN_OCEANS -> Color(0xff9bcfe5)

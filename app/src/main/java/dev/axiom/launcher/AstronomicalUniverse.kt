@@ -34,6 +34,16 @@ internal class AstronomicalUniverse {
     var mode: MatterMode = MatterMode.BALANCED
         private set
 
+    var continuumPhysics=false
+    var advancedMatter=false
+    // Experimental pressure is not stacked on the stable contact solver by default.
+    var fluidEnabled=false
+    private val fluidDynamics=FluidDynamics()
+    private var looseMass=0.0;private var looseX=0.0;private var looseY=0.0
+    private fun smoothSoft(mass:Double,radius:Double,stiffness:Double,g:Double)=max(max(.008,radius*.85),Math.cbrt(g*mass/stiffness.coerceAtLeast(.3)))
+    private fun smoothFactor(dx:Double,dy:Double,soft:Double,gMass:Double):Double {val r2=dx*dx+dy*dy+soft*soft;return gMass/(r2*sqrt(r2))}
+    private fun smoothPotential(dx:Double,dy:Double,soft:Double,gMass:Double)= -gMass/sqrt(dx*dx+dy*dy+soft*soft)
+    private var currentGravity=1f
     private val gConstant = OrbitMechanics.G
     private val orbitalSoft2 = OrbitMechanics.SOFTENING * OrbitMechanics.SOFTENING
     private val contactSize = .0072
@@ -92,6 +102,10 @@ internal class AstronomicalUniverse {
     val clumpCheckDue: Boolean get() = tick > 0 && tick % 100 == 0
 
     private class Center(val id: Int) {
+        var count=0
+        var spread=0.0
+        val composition=DoubleArray(MatterMaterial.entries.size)
+        var soft=.012
         var mass = 0.0
         var x = 0.0
         var y = 0.0
@@ -114,6 +128,7 @@ internal class AstronomicalUniverse {
     private val centersById = HashMap<Int, Center>()
 
     fun updateMode(value: MatterMode) { mode = value }
+    fun configureGravity(value:Float){if(value.isFinite())currentGravity=value.coerceIn(.25f,2.2f)}
 
     data class Snapshot(
         val values: FloatArray,
@@ -128,7 +143,9 @@ internal class AstronomicalUniverse {
         val externalEnergy:Double = 0.0,
         val exposureSerial:Int = -1,
         val exposedIds:IntArray = IntArray(0),
-        val externalFrontEnergy: Double = 0.0
+        val externalFrontEnergy: Double = 0.0,
+        val nextId: Int = 0,
+        val mixtures:Map<Int,DoubleArray> = emptyMap()
     )
 
     fun snapshot(): Snapshot {
@@ -147,7 +164,7 @@ internal class AstronomicalUniverse {
         }
         return Snapshot(v, h, m, tick, pulseKey, centralRadius.toMap(),
             reactions,phaseTransitions,radiatedHeat,externalRadiationEnergy,exposureSerial,exposedGrains.toIntArray(),
-            externalFrontEnergy)
+            externalFrontEnergy,nextId,grains.mapNotNull{p->p.mixture?.let{p.id to it.copyOf()}}.toMap())
     }
 
     fun restore(frame: Snapshot) {
@@ -161,10 +178,10 @@ internal class AstronomicalUniverse {
                 frame.values[a + 2], frame.values[a + 3],
                 frame.values[a + 4], frame.heat[i],
                 MatterMaterial.entries[frame.metadata[b + 2]],
-                frame.metadata[b + 1])
+                frame.metadata[b + 1],frame.mixtures[frame.metadata[b]]?.copyOf())
             grains.add(p)
         }
-        nextId = (grains.maxOfOrNull { it.id } ?: 0) + 1
+        nextId = max(frame.nextId,(grains.maxOfOrNull { it.id } ?: 0) + 1)
         tick = frame.tick; pulseKey = frame.pulseKey
         reactions = frame.reactions; phaseTransitions = frame.phaseTransitions
         radiatedHeat = frame.radiatedHeat
@@ -193,6 +210,46 @@ internal class AstronomicalUniverse {
             out[k+3] = if(p.owner in hiddenOwners)-1f else p.material.ordinal.toFloat()
         }
         return out
+    }
+
+    /** An outgoing heat pulse withdraws energy from nearby real matter. */
+    fun emitThermalFront(x:Float,y:Float):ThermalFront? {
+        var energy=0.0
+        for(p in grains) {
+            val dx=p.x-x;val dy=p.y-y
+            if(dx*dx+dy*dy>.022f*.022f)continue
+            val q=p.heat*.035;p.heat-=q;energy+=q
+        }
+        if(energy<=1e-12){radiatedHeat+=energy;return null}
+        return ThermalFront(x,y,0f,energy)
+    }
+    fun advanceThermalFront(front:ThermalFront,dt:Float):ThermalFront? {
+        val outer=front.radius+.18f*dt
+        var remaining=front.energy
+        for(p in grains) {
+            val d=hypot(p.x-front.x,p.y-front.y)
+            if(d<front.radius || d>=outer || remaining<=0)continue
+            val fraction=(p.collisionRadius/(2*PI*max(d.toDouble(),.002))).coerceIn(0.0,.10)
+            val q=min(remaining,front.energy*fraction);p.heat+=q;remaining-=q
+        }
+        if(outer>1.8f || remaining<1e-12){radiatedHeat+=remaining;return null}
+        return front.copy(radius=outer,energy=remaining)
+    }
+    fun temperatures():FloatArray=FloatArray(grains.size) { i -> val p=grains[i];(p.heat/(p.mass*.000001)).toFloat().coerceIn(0f,30000f) }
+
+    /** Open boundary: remove only grains whose whole disc has crossed the fixed viewport. */
+    fun escape(bounds:SpaceBounds):Pair<Double,Double> {
+        var mass=0.0;var heat=0.0
+        var write=0
+        for(read in grains.indices) {
+            val p=grains[read];val radius=p.collisionRadius.toFloat()
+            if(p.x+radius<bounds.left || p.x-radius>bounds.right || p.y+radius<bounds.top || p.y-radius>bounds.bottom) {
+                mass+=p.mass;heat+=p.heat
+            } else {if(write!=read)grains[write]=p;write++}
+        }
+        if(write<grains.size)grains.subList(write,grains.size).clear()
+        if(mass>0)buildCenters()
+        return mass to heat
     }
 
     fun clear() {
@@ -239,11 +296,15 @@ internal class AstronomicalUniverse {
         val start=grains.size
         var internalStiffness=0.0
         for (i in 0 until n) {
-            val angle = angleStep * i
-            val r = radius * sqrt((i + .5) / n.toDouble())
+            // Small deterministic jitter breaks the visible Fibonacci lattice
+            // without seeding fully overlapping random clusters.
+            val hash=(i*1664525+body.id*1013904223).let{it xor (it ushr 16)}
+            val jitter=((hash and 65535)/65535.0-.5)
+            val angle = angleStep*i+if(continuumPhysics)jitter*.9/sqrt(n.toDouble()) else 0.0
+            val r = radius * sqrt((i+.5+if(continuumPhysics)jitter*.45 else 0.0)/n.toDouble())
             val x = (r * cos(angle)).toFloat()
             val y = (r * sin(angle)).toFloat()
-            val portion = (i * 37 + body.id * 23).mod(100)
+            val portion = if(continuumPhysics) (hash ushr 9).mod(100) else (i * 37 + body.id * 23).mod(100)
             val radial = r / radius
             // Differentiated interiors and atmospheres: metallic cores,
             // rocky mantle, icy shell and a little volatile matter.
@@ -345,7 +406,8 @@ internal class AstronomicalUniverse {
         var cx=0.0;var cy=0.0
         for(i in start until grains.size){cx+=grains[i].x;cy+=grains[i].y}
         cx/=n;cy/=n
-        val omega=sqrt(internalStiffness/n)
+        val soft=smoothSoft(body.mass.toDouble(),radius,internalStiffness/n,gConstant*currentGravity)
+        val omega=if(continuumPhysics) sqrt(smoothFactor(radius*.72,0.0,soft,gConstant*currentGravity*body.mass))*.90 else sqrt(internalStiffness/n)
         for(i in start until grains.size) {
             val p=grains[i];val dx=p.x-cx;val dy=p.y-cy
             p.x=(body.x+dx).toFloat();p.y=(body.y+dy).toFloat()
@@ -381,7 +443,9 @@ internal class AstronomicalUniverse {
     /** Recalculate each gravitational source from REAL particle masses. */
     private fun buildCenters() {
         centers.clear()
+        looseMass=0.0;looseX=0.0;looseY=0.0
         for (c in centersById.values) {
+            c.count=0;c.spread=0.0;c.composition.fill(0.0)
             c.mass = 0.0; c.x = 0.0; c.y = 0.0; c.vx = 0.0; c.vy = 0.0
             c.heat = 0.0; c.radiativeDelta = 0.0
             c.stiffness = 0.0; c.damping = 0.0; c.recoilX = 0.0; c.recoilY = 0.0
@@ -392,6 +456,7 @@ internal class AstronomicalUniverse {
             val p = grains[i]
             if (p.owner < 0) {
                 grainCenters[i] = null
+                if(continuumPhysics){looseMass+=p.mass;looseX+=p.mass.toDouble()*p.x;looseY+=p.mass.toDouble()*p.y}
                 continue
             }
             val c = centersById.getOrPut(p.owner) {
@@ -400,6 +465,7 @@ internal class AstronomicalUniverse {
             grainCenters[i] = c
             val m = p.mass.toDouble()
             if (c.mass == 0.0) centers.add(c)
+            if(continuumPhysics){c.count++;c.composition[p.material.ordinal]+=m;c.spread+=m*(p.x.toDouble()*p.x+p.y.toDouble()*p.y)}
             c.stiffness += m * materialStiffness[p.material.ordinal]
             c.damping += m * materialDamping[p.material.ordinal]
             c.mass += m
@@ -416,10 +482,12 @@ internal class AstronomicalUniverse {
             if (c.mass <= 0) continue
             c.x /= c.mass; c.y /= c.mass
             c.vx /= c.mass; c.vy /= c.mass
-            c.r = centralRadius[c.id] ?: .014
+            c.r = if(continuumPhysics)sqrt((c.spread/c.mass-c.x*c.x-c.y*c.y).coerceAtLeast(0.0))*1.55+.003 else centralRadius[c.id] ?: .014
             c.stiffness /= c.mass
             c.damping /= c.mass
+            if(continuumPhysics)c.soft=smoothSoft(c.mass,centralRadius.getOrPut(c.id){c.r.coerceIn(.005,.15)},c.stiffness,gConstant*currentGravity)
         }
+        if(looseMass>0){looseX/=looseMass;looseY/=looseMass}
     }
 
     private fun cell(value: Float): Int =
@@ -459,6 +527,14 @@ internal class AstronomicalUniverse {
 
     internal fun reactPair(a: SandGrain, b: SandGrain): Boolean {
         val t = .5 * (a.heat/a.mass + b.heat/b.mass) / .000001
+        if(advancedMatter){val changed=MixtureChemistry.react(a,b,::thermalPotential);if(changed)reactions++;return changed}
+        if(continuumPhysics) {
+            // Only a whole-packet reaction with the correct elemental ratio
+            // is representable without a species mixture. Do not fake chemistry.
+            val hydrogen=if(a.material==MatterMaterial.HYDROGEN)a else if(b.material==MatterMaterial.HYDROGEN)b else return false
+            val oxygen=if(a.material==MatterMaterial.OXYGEN)a else if(b.material==MatterMaterial.OXYGEN)b else return false
+            if(kotlin.math.abs(oxygen.mass/hydrogen.mass-8f)>.0001f)return false
+        }
         val ma = a.material; val mb = b.material
         fun pair(x: MatterMaterial, y: MatterMaterial) =
             (ma == x && mb == y) || (ma == y && mb == x)
@@ -498,6 +574,7 @@ internal class AstronomicalUniverse {
     }
 
     private fun phaseChange(p: SandGrain) {
+        if(p.mixture!=null)return // mixed-phase EOS is not yet resolved
         val t = p.heat / (p.mass * .000001)
         val new = when (p.material) {
             MatterMaterial.ICE -> if (t >= 290) MatterMaterial.WATER else null
@@ -750,7 +827,7 @@ internal class AstronomicalUniverse {
         val core=grains[coreIndex];val captured=ArrayList<Int>()
         var mass=core.mass.toDouble();var mx=mass*core.x;var my=mass*core.y
         var px=mass*core.vx;var py=mass*core.vy;var heat=core.heat
-        var chemical=mass*thermalPotential(core.material)
+        var chemical=MixtureChemistry.chemical(core,::thermalPotential) ?: mass*thermalPotential(core.material)
         var kinetic=.5*mass*(core.vx*core.vx+core.vy*core.vy)
         var angular=mass*(core.x.toDouble()*core.vy-core.y.toDouble()*core.vx)
         for(i in grains.indices) {
@@ -760,15 +837,17 @@ internal class AstronomicalUniverse {
             if(p.owner==coreOwner || dx*dx+dy*dy>=reach*reach)continue
             captured.add(i)
             val m=p.mass.toDouble();mass+=m;mx+=m*p.x;my+=m*p.y;px+=m*p.vx;py+=m*p.vy
-            heat+=p.heat;chemical+=m*thermalPotential(p.material);kinetic+=.5*m*(p.vx*p.vx+p.vy*p.vy)
+            heat+=p.heat;chemical+=MixtureChemistry.chemical(p,::thermalPotential) ?: m*thermalPotential(p.material);kinetic+=.5*m*(p.vx*p.vx+p.vy*p.vy)
             angular+=m*(p.x.toDouble()*p.vy-p.y.toDouble()*p.vx)
         }
         if(captured.isEmpty())return Accretion()
         val vx=px/mass;val vy=py/mass;val x=mx/mass;val y=my/mass
         val dissipated=(kinetic-.5*mass*(vx*vx+vy*vy)).coerceAtLeast(0.0)
         val owners=captured.map {grains[it].owner}.toSet()
-        grains[coreIndex]=SandGrain(core.id,x.toFloat(),y.toFloat(),vx.toFloat(),vy.toFloat(),
-            mass.toFloat(),(heat+dissipated*.8+chemical-mass*thermalPotential(core.material)).coerceAtLeast(0.0),core.material,coreOwner)
+        val mix=if(advancedMatter)MixtureChemistry.combine(listOf(core)+captured.map{grains[it]}) else null
+        val merged=SandGrain(core.id,x.toFloat(),y.toFloat(),vx.toFloat(),vy.toFloat(),mass.toFloat(),heat,if(advancedMatter)MatterMaterial.CARBON else core.material,coreOwner,mix)
+        merged.heat=(heat+dissipated*.8+chemical-(MixtureChemistry.chemical(merged,::thermalPotential) ?: mass*thermalPotential(core.material))).coerceAtLeast(0.0)
+        grains[coreIndex]=merged
         radiatedHeat+=dissipated*.2
         // One stable linear compaction; repeated removeAt shifts the tail
         // thousands of times during a large capture and causes visible stalls.
@@ -830,6 +909,9 @@ internal class AstronomicalUniverse {
             a+=.5*p.mass*(ux[i]*ux[i]+uy[i]*uy[i])
             b+=p.mass*((p.vx-vx)*ux[i]+(p.vy-vy)*uy[i])
         }
+        if(continuumPhysics) {
+            buildCenters();centersById[owner]?.let{c->binding=selected.sumOf{p->-p.mass*smoothPotential(p.x-c.x,p.y-c.y,c.soft,gConstant*currentGravity*c.mass)}}
+        }
         if(a<1e-15)return false
         val scale=(-b+sqrt(b*b+4*a*energy))/(2*a)
         for(i in selected.indices) {
@@ -840,6 +922,33 @@ internal class AstronomicalUniverse {
         return true
     }
 
+    /** Scaled stellar death. The inner fraction becomes one real gravitating
+     * remnant; the remaining packets escape as ejecta. Mass and COM momentum
+     * remain in the solver. Relative motion becomes heat; the subgrid binding
+     * energy is approximate (not a relativistic stellar structure model). */
+    fun formRemnant(body:CelestialBody):CelestialBody? {
+        val group=grains.filter {it.owner==body.id}
+        if(group.isEmpty())return null
+        val heat=group.sumOf{it.heat}
+        if(group.size>1 && disruptBody(body.id,heat*.20))group.forEach{it.heat*=.80}
+        val ordered=group.sortedBy{val dx=it.x-body.x;val dy=it.y-body.y;dx*dx+dy*dy}
+        val inner=ordered.take((group.size*.68).toInt().coerceIn(1,group.size))
+        val mass=inner.sumOf{it.mass.toDouble()}
+        val x=inner.sumOf{it.mass.toDouble()*it.x}/mass;val y=inner.sumOf{it.mass.toDouble()*it.y}/mass
+        val vx=inner.sumOf{it.mass.toDouble()*it.vx}/mass;val vy=inner.sumOf{it.mass.toDouble()*it.vy}/mass
+        val thermal=inner.sumOf{it.heat+(MixtureChemistry.chemical(it,::thermalPotential) ?: it.mass*thermalPotential(it.material))+.5*it.mass*((it.vx-vx)*(it.vx-vx)+(it.vy-vy)*(it.vy-vy))}
+        val spin=inner.sumOf{it.mass*((it.x-x)*(it.vy-vy)-(it.y-y)*(it.vx-vx))}
+        val ids=inner.mapTo(HashSet<Int>()){it.id}
+        group.forEach{it.owner=-1}
+        grains.removeAll{it.id in ids}
+        val core=SandGrain(inner.minOf{it.id},x.toFloat(),y.toFloat(),vx.toFloat(),vy.toFloat(),mass.toFloat(),thermal,MatterMaterial.CARBON,body.id,if(advancedMatter)MixtureChemistry.combine(inner) else null)
+        if(advancedMatter)core.heat=(thermal-(MixtureChemistry.chemical(core,::thermalPotential) ?: 0.0)).coerceAtLeast(0.0)
+        grains.add(core);grains.sortBy{it.id};centralRadius[body.id]=.003
+        val nature=when {body.mass>=8f->CelestialNature.BLACK_HOLE;body.mass>=4f->CelestialNature.NEUTRON_STAR;else->CelestialNature.WHITE_DWARF}
+        releaseMergerFlare(body.id)
+        return body.copy(mass=core.mass,x=core.x,y=core.y,vx=core.vx,vy=core.vy,temperature=(core.heat/(core.mass*.000001)).toFloat(),nature=nature,spinAngularMomentum=body.spinAngularMomentum+spin,stellarClass=StellarClass.STAR)
+    }
+
     /** Isotropic stellar heating and radiative cooling of ordinary worlds.
      * Warmth is transferred from the actual star's finite thermal reservoir;
      * cooling is recorded in radiatedHeat. This supplies a stable climate after
@@ -847,7 +956,7 @@ internal class AstronomicalUniverse {
     fun exchangeStellarRadiation(bodies:List<CelestialBody>,dt:Float) {
         if(dt<=0 || !dt.isFinite())return
         buildCenters()
-        val sources=bodies.filter {it.stellarClass==StellarClass.STAR && it.temperature>1000}
+        val sources=bodies.filter {it.stellarClass==StellarClass.STAR && it.nature!=CelestialNature.BLACK_HOLE && it.temperature>1000}
         val fraction=1-kotlin.math.exp(-dt/7.0)
         for(body in bodies) {
             if(body.stellarClass!=StellarClass.PLANET || body.nature!=CelestialNature.ORDINARY)continue
@@ -916,8 +1025,10 @@ internal class AstronomicalUniverse {
             var ax = 0.0
             var ay = 0.0
             if (own != null) {
-                ax = -own.stiffness * (x - own.x)
-                ay = -own.stiffness * (y - own.y)
+                val dx=own.x-x;val dy=own.y-y
+                val factor=if(continuumPhysics)smoothFactor(dx,dy,own.soft,g*own.mass) else own.stiffness
+                ax=factor*dx;ay=factor*dy
+                if(continuumPhysics){own.recoilX-=ax*mass/own.mass;own.recoilY-=ay*mass/own.mass}
                 visits--
             }
             val fieldScale = if (own == null) g else g * .5
@@ -943,6 +1054,13 @@ internal class AstronomicalUniverse {
             val c = grainCenters[i] ?: continue
             fx[i] += c.recoilX
             fy[i] += c.recoilY
+        }
+        // Smooth broad debris field: no cell-constant forces or artificial net drift.
+        if(continuumPhysics && looseMass>0){
+            var rx=0.0;var ry=0.0
+            for(i in grains.indices){val p=grains[i];if(p.owner>=0)continue;val dx=looseX-p.x;val dy=looseY-p.y;val a=smoothFactor(dx,dy,.18,g*looseMass);fx[i]+=a*dx;fy[i]+=a*dy;rx+=p.mass*a*dx;ry+=p.mass*a*dy}
+            rx/=looseMass;ry/=looseMass
+            for(i in grains.indices)if(grains[i].owner<0){fx[i]-=rx;fy[i]-=ry}
         }
         lastGravityMs = (System.nanoTime() - beginning) / 1e6
     }
@@ -1018,7 +1136,7 @@ internal class AstronomicalUniverse {
         val beginning = System.nanoTime()
         indexContacts()
         contactVisits = 0
-        val maxVisits = if (grains.size > 2000) 60 else 125
+        val maxVisits = if (grains.size > 2000) 60 else if(continuumPhysics) 88 else 125
         val sweep = travel >= .00032f
         val sweepSpeedFactor = .35 / (h * h)
         val reach = maxContactRange + travel * 2f
@@ -1039,9 +1157,13 @@ internal class AstronomicalUniverse {
             var visits = 0
             var hits = 0
             var offset = 0
+            // Rotate the directional visit budget rather than always favouring
+            // the same axes when a very dense cell reaches its contact cap.
+            val rotation=if(continuumPhysics)(tick+p.id).and(7) else 0
             collisionCells@ while (offset < offsetLimit) {
-                    val cx = x + contactOffsets[offset++]
-                    val cy = y + contactOffsets[offset++]
+                    val slot=offset/2
+                    val index=if(continuumPhysics && slot in 1..8)1+((slot-1+rotation) and 7) else slot
+                    val cx=x+contactOffsets[index*2];val cy=y+contactOffsets[index*2+1];offset+=2
                     if (offset > 18) {
                         if (p.x + localReach < cx * contactSize || p.x - localReach > (cx + 1) * contactSize ||
                             p.y + localReach < cy * contactSize || p.y - localReach > (cy + 1) * contactSize) continue
@@ -1074,6 +1196,7 @@ internal class AstronomicalUniverse {
                         if (!close && fraction == 1.0) continue
                         contactVisits++
                         val loose = p.owner < 0 && q.owner < 0
+                        if(continuumPhysics && !fluidEnabled && close && r2<.006*.006 && (tick+p.id*31+q.id*17).and(3)==0)gasPressure(p,q,h*.25)
                         if (r2 >= radius2 && fraction == 1.0 && !loose) continue
                         val r = sqrt(max(r2.toDouble(), 1e-16))
                         if (loose && fraction == 1.0 && r > 1e-7 && r < .006 &&
@@ -1082,7 +1205,7 @@ internal class AstronomicalUniverse {
                             val invA = 1.0/p.mass
                             val invB = 1.0/q.mass
                             val mu = 1.0/(invA+invB)
-                            val dp = .035 * accretionBoost *
+                            val dp = (if(continuumPhysics).012 else .035) * accretionBoost *
                                 mu * h * (1.0-r/.006)
                             p.vx = (p.vx+dp*invA*nx).toFloat()
                             p.vy = (p.vy+dp*invA*ny).toFloat()
@@ -1195,18 +1318,21 @@ internal class AstronomicalUniverse {
     fun step(dt: Float, gravity: Float,
         episode: CosmicEpisode = CosmicEpisode(),
         walls: Boolean = false, bounds:SpaceBounds=SpaceBounds(),
-        clock:ClockObstacle?=null) {
+        clock:ClockObstacle?=null,clockOnly:Boolean=false) {
         if (grains.isEmpty() || !dt.isFinite() || dt <= 0f || !gravity.isFinite()) return
         ensureCapacity()
+        currentGravity=gravity
         lastImpact = null
         impactEnergy = 0.0
         activeEpisode = episode
         releaseEventHeat(episode)
         releaseExternalRadiation(episode)
         advanceFront(episode, dt)
-        val h = min(dt, .034f).toDouble() /
-            (if (grains.size < 1000) 2 else 1)
-        val substeps = if (grains.size < 1000) 2 else 1
+        // Smooth capped-stiffness gravity is stable at 1/60s; swept contacts
+        // still catch fast pairs. Keep the two original substeps for small scenes.
+        val substeps = if (grains.size < (if(continuumPhysics) 350 else 1000)) 2 else 1
+        val h = min(dt,.034f).toDouble()/substeps
+        if(fluidEnabled && tick%4==0)fluidDynamics.step(grains,min(dt,.034f).toDouble())
         var gm = .0; var cm = .0
         for (part in 0 until substeps) {
             // The second substep starts from the centres already rebuilt
@@ -1246,6 +1372,9 @@ internal class AstronomicalUniverse {
                         p.y = 2*(bounds.bottom-r)-p.y; p.vy = -p.vy
                         interruptedPath[i] = true
                     }
+                }
+                if(walls || clockOnly) {
+                    val r=p.collisionRadius.toFloat()
                     clock?.collide(p.x,p.y,p.vx,p.vy,r)?.let {
                         p.x=it.x;p.y=it.y;p.vx=it.vx;p.vy=it.vy
                         interruptedPath[i] = true
@@ -1278,9 +1407,9 @@ internal class AstronomicalUniverse {
                 val c = centersById[p.owner] ?: continue
                 val distance = hypot(p.x-c.x, p.y-c.y)
                 val speed = hypot(p.vx-c.vx, p.vy-c.vy)
-                if (distance > c.r * 2.6 &&
-                    speed > if (p.material.gas) .10 else .16)
-                    p.owner = -1
+                val outward=(p.x-c.x)*(p.vx-c.vx)+(p.y-c.y)*(p.vy-c.vy)>0
+                val unbound=.5*speed*speed>gConstant*gravity*c.mass/sqrt(distance*distance+c.soft*c.soft)
+                if (if(continuumPhysics) distance>c.r*2.2 && outward && unbound else distance>c.r*2.6 && speed>(if(p.material.gas).10 else .16))p.owner=-1
             }
         }
     }
@@ -1293,7 +1422,7 @@ internal class AstronomicalUniverse {
             mass += m; px += m*p.vx; py += m*p.vy
             kinetic += .5*m*(p.vx*p.vx+p.vy*p.vy)
             internal += p.heat
-            chemical += m*thermalPotential(p.material)
+            chemical += MixtureChemistry.chemical(p,::thermalPotential) ?: m*thermalPotential(p.material)
         }
         return GrainTotals(mass,px,py,kinetic,internal,chemical)
     }
@@ -1311,8 +1440,8 @@ internal class AstronomicalUniverse {
             val own = centersById[p.owner]?.takeIf { it.mass > 0.0 }
             if (own != null) {
                 val dx = p.x-own.x; val dy = p.y-own.y
-                result += .5*p.mass*own.stiffness*(dx*dx+dy*dy)
-            }
+                result += if(continuumPhysics)p.mass*smoothPotential(dx,dy,own.soft,g*own.mass) else .5*p.mass*own.stiffness*(dx*dx+dy*dy)
+            }else if(continuumPhysics && looseMass>0){result+=p.mass*smoothPotential(p.x-looseX,p.y-looseY,.18,g*looseMass)}
             val weight = if (own == null) 1.0 else .5
             for (c in centers) {
                 if (c.id == p.owner) continue
@@ -1327,10 +1456,14 @@ internal class AstronomicalUniverse {
         buildCenters()
         return previous.mapNotNull { b ->
             val c = centersById[b.id]?.takeIf {it.mass>0} ?: return@mapNotNull null
-            b.copy(mass = c.mass.toFloat(),
+            val summary=b.copy(mass = c.mass.toFloat(),
                 x = c.x.toFloat(), y = c.y.toFloat(),
                 vx = c.vx.toFloat(), vy = c.vy.toFloat(),
                 temperature = (c.heat/(c.mass*.000001)).toFloat())
+            if(continuumPhysics && b.nature==CelestialNature.ORDINARY) {
+                val material=MatterMaterial.entries[c.composition.indices.maxByOrNull{c.composition[it]} ?: b.material.ordinal]
+                summary.copy(material=material,sizeFactor=(c.r/structureRadius(summary.copy(sizeFactor=1f))).toFloat().coerceIn(.18f,9f))
+            }else summary
         }
     }
 
@@ -1349,7 +1482,8 @@ internal class AstronomicalUniverse {
                 val reach = c.r * 1.8
                 if (d2 >= reach*reach || d2 >= best) continue
                 val vx = p.vx-c.vx; val vy = p.vy-c.vy
-                if (vx*vx+vy*vy < .052*.052) {
+                val bound = .5*(vx*vx+vy*vy)<gConstant*currentGravity*c.mass/sqrt(d2+orbitalSoft2)
+                if (vx*vx+vy*vy < .052*.052 && (!continuumPhysics || bound)) {
                     candidate = c.id; best = d2
                 }
             }
@@ -1397,6 +1531,13 @@ internal class AstronomicalUniverse {
             if (neighbor.size < 16) continue
             val total = neighbor.sumOf { it.mass.toDouble() }
             if (total < .05) continue
+            if(continuumPhysics) {
+                val vx=neighbor.sumOf {it.mass.toDouble()*it.vx}/total
+                val vy=neighbor.sumOf {it.mass.toDouble()*it.vy}/total
+                val kinetic=neighbor.sumOf {.5*it.mass*((it.vx-vx)*(it.vx-vx)+(it.vy-vy)*(it.vy-vy))}
+                val binding=gConstant*currentGravity*total*total/(2*.012)
+                if(kinetic>=binding)continue
+            }
             val id = nextId()
             for (p in neighbor) p.owner = id
             val mx = neighbor.sumOf { it.x*it.mass.toDouble() }/total

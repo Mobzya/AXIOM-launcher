@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.animation.core.Animatable
@@ -100,16 +101,23 @@ internal fun CosmicEnvironment(
         }
     }
     val materials = MatterMaterial.entries
-    val counts = remember { IntArray(materials.size) }
-    val offsets = remember { IntArray(materials.size) }
-    val cursors = remember { IntArray(materials.size) }
+    val heatLevels=4
+    val bins=materials.size*heatLevels
+    val counts = remember { IntArray(bins) }
+    val offsets = remember { IntArray(bins) }
+    val cursors = remember { IntArray(bins) }
+    val radiusSums=remember{FloatArray(bins)}
     val capacity = MatterMode.DETAILED.maxParticles
     val visiblePoints = remember { FloatArray(capacity * 2) }
     val packedPoints = remember { FloatArray(capacity * 2) }
     val pointMaterials = remember { IntArray(capacity) }
     val lightPalette = AxiomColors.palette.light
-    val animate = !searching && world.timeScale > 0f
+    val animate = world.timeScale > 0f && (!searching || world.continuous)
     var displayNanos by remember { mutableLongStateOf(0L) }
+    var visualTier by remember { mutableIntStateOf(0) }
+    val fieldBitmap=remember { android.graphics.Bitmap.createBitmap(48,48,android.graphics.Bitmap.Config.ARGB_8888) }
+    val fieldPaint=remember { Paint(Paint.FILTER_BITMAP_FLAG) }
+    var lastField=remember { arrayOfNulls<FieldFrame>(1) }
     val glowPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val glowMatrix = remember { Matrix() }
     val stellarGlows = remember {
@@ -127,18 +135,13 @@ internal fun CosmicEnvironment(
         }
     }
     val nativePaints = remember(lightPalette) {
-        materials.map { material ->
-            val c = material.argb
-            val color = if (lightPalette) android.graphics.Color.rgb(
-                (android.graphics.Color.red(c)*.57f).toInt(),
-                (android.graphics.Color.green(c)*.57f).toInt(),
-                (android.graphics.Color.blue(c)*.57f).toInt()
-            ) else c
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = color
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-            }
+        List(bins) { index ->
+            val material=materials[index/heatLevels];val heat=index%heatLevels
+            val c=material.argb
+            val ramp=intArrayOf(0xff91abc8.toInt(),0xffe6a36f.toInt(),0xffffb16d.toInt(),0xffc7dcff.toInt())
+            val t=if(heat==0) .14f else .28f+heat*.15f
+            fun channel(shift:Int):Int {val a=(c ushr shift) and 255;val z=(ramp[heat] ushr shift) and 255;return ((a+(z-a)*t)*(if(lightPalette) .68f else 1f)).toInt().coerceIn(0,255)}
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {color=android.graphics.Color.rgb(channel(16),channel(8),channel(0));style=Paint.Style.STROKE;strokeCap=Paint.Cap.ROUND}
         }
     }
     val trailPath = remember { Path() }
@@ -149,7 +152,7 @@ internal fun CosmicEnvironment(
             val heavy = interacting || reducedPower || world.maxBodies >= 40 ||
                 world.matterMode == MatterMode.DETAILED
             val physicsPeriod = if (heavy) 33_333_333L else 16_666_667L
-            launch(Dispatchers.Default) {
+            if(!world.continuous) launch(Dispatchers.Default) {
                 var lastPhysics = System.nanoTime()
                 while (isActive) {
                     val start = System.nanoTime()
@@ -160,12 +163,22 @@ internal fun CosmicEnvironment(
                     delay(((remaining + 500_000L) / 1_000_000L).coerceAtLeast(1L))
                 }
             }
-            val renderPeriod = if (world.reducedMotion || interacting) 32_000_000L
-                else if (reducedPower) 15_500_000L else 0L
+            var renderPeriod = 0L
+            var lastBudget=0L
+            var high=0;var low=0
             var lastDisplay = 0L
             var shown: GrainRenderPair? = null
             while (isActive) {
                 val now = withFrameNanos { it }
+                if(now-lastBudget>1_000_000_000L){
+                    lastBudget=now
+                    val cost=world.physicsCostMs
+                    val constrained=world.reducedMotion || interacting || reducedPower
+                    if(cost>22 || constrained){high++;low=0}else if(cost<10){low++;high=0}else{high=0;low=0}
+                    if(high>=2){visualTier=(visualTier+1).coerceAtMost(2);high=0}
+                    if(low>=5){visualTier=(visualTier-1).coerceAtLeast(0);low=0}
+                    renderPeriod=if(world.reducedMotion)32_000_000L else 0L
+                }
                 if (now - lastDisplay < renderPeriod) continue
                 val frame = world.grainFrames
                 if (frame !== shown || frame.blendAt(lastDisplay) < 1f) {
@@ -177,7 +190,7 @@ internal fun CosmicEnvironment(
         }
     }
 
-    val atmosphere = when (world.preset) {
+    val atmosphere = if(world.continuous) AxiomColors.appearanceTint(world.appearancePreset) else when (world.preset) {
         CosmicPreset.COLD_NURSERY, CosmicPreset.NEBULA_CROSSING, CosmicPreset.FROZEN_OCEANS -> Color(0xff557e9f)
         CosmicPreset.BLUE_NEBULA -> Color(0xff526eba)
         CosmicPreset.GALACTIC_NUCLEUS, CosmicPreset.GALAXY_PASSAGE,
@@ -206,6 +219,13 @@ internal fun CosmicEnvironment(
         val renderedBodies = interpolateBodies(snapshot, blend)
         val viewport = UniverseViewport(size.width,size.height)
         val unit = viewport.side
+        world.fieldFrame?.let { field ->
+            if(!searching && field.size==48) {
+                if(lastField[0]!==field){fieldBitmap.setPixels(field.pixels,0,48,0,0,48,48);lastField[0]=field}
+                fieldPaint.alpha=(dim*(if(lightPalette)160 else 220)).toInt().coerceIn(0,255)
+                drawIntoCanvas{ canvas->canvas.nativeCanvas.drawBitmap(fieldBitmap,null,android.graphics.RectF(viewport.x(field.left),viewport.y(field.top),viewport.x(field.right),viewport.y(field.bottom)),fieldPaint) }
+            }
+        }
         val ink = if (AxiomColors.palette.light) Color(0xff526f86) else Color(0xffa4bad1)
         val lenses=renderedBodies.filter {it.nature==CelestialNature.BLACK_HOLE}.take(3).toMutableList()
         if(world.episode.kind==CosmicEventKind.MICROLENSING)
@@ -267,22 +287,29 @@ internal fun CosmicEnvironment(
         val old = snapshot.previous
         val canBlend = blend < 1f
         java.util.Arrays.fill(counts, 0)
+        radiusSums.fill(0f)
         var visible = 0
         var i = 0
         while (i + 3 < frame.size && visible < capacity) {
             val previous = if (canBlend) snapshot.previousOffset(i) else -1
-            val hasPrevious = previous >= 0 && old[previous + 3] >= 0f
+            val hasPrevious = previous >= 0 && previous+3<old.size && old[previous + 3] >= 0f
             val x = if (hasPrevious) old[previous] + (frame[i] - old[previous]) * blend else frame[i]
             val y = if (hasPrevious) old[previous + 1] + (frame[i + 1] - old[previous + 1]) * blend else frame[i + 1]
             val material = frame[i + 3].toInt()
             val px = viewport.x(x)
             val py = viewport.y(y)
             if (px >= -8f && px <= size.width + 8f && py >= -8f && py <= size.height + 8f &&
-                material in counts.indices) {
+                material in materials.indices) {
                 visiblePoints[visible * 2] = px
                 visiblePoints[visible * 2 + 1] = py
-                pointMaterials[visible++] = material
-                counts[material] += 2
+                val targetTemp=snapshot.temperatures.getOrElse(i/4){300f}
+                val oldTemp=if(hasPrevious)snapshot.previousTemperatures.getOrElse(previous/4){targetTemp} else targetTemp
+                val temp=oldTemp+(targetTemp-oldTemp)*blend
+                val level=when {temp<550->0;temp<1800->1;temp<5000->2;else->3}
+                val bin=material*heatLevels+level
+                pointMaterials[visible++] = bin
+                counts[bin] += 2
+                radiusSums[bin]+=frame[i+2]
             }
             i += 4
         }
@@ -304,7 +331,7 @@ internal fun CosmicEnvironment(
             val lightSource = renderedBodies.maxByOrNull {
                 if (it.stellarClass == StellarClass.STAR && it.nature != CelestialNature.BLACK_HOLE) it.mass else -1f
             }?.takeIf { it.stellarClass == StellarClass.STAR }
-            if (!interacting && !lightPalette) {
+            if (!interacting && !lightPalette && visualTier<2) {
                 val luminous = renderedBodies.firstOrNull {
                     it.nature != CelestialNature.BLACK_HOLE &&
                         (it.stellarClass == StellarClass.STAR || it.stellarClass == StellarClass.QUASAR)
@@ -356,7 +383,7 @@ internal fun CosmicEnvironment(
                     radius, coronaPaint)
                 coronaPaint.style = Paint.Style.FILL
             }
-            if (!interacting) for (body in renderedBodies) {
+            if (!interacting && visualTier==0) for (body in renderedBodies) {
                 if (body.stellarClass != StellarClass.PLANET || body.nature != CelestialNature.ORDINARY) continue
                 val radius = structureRadius(body) * unit
                 if (radius < 4.dp.toPx()) continue
@@ -403,18 +430,38 @@ internal fun CosmicEnvironment(
                 native.drawCircle(viewport.x(body.x),viewport.y(body.y),
                     radius*1.75f, coronaPaint)
             }
-            for (k in materials.indices) {
+            for (k in counts.indices) {
                 val count = counts[k]
                 if (count == 0) continue
                 val paint = nativePaints[k]
-                paint.strokeWidth = (if (materials[k].gas) 1.9f else 2.6f) *
-                    density
-                paint.alpha = ((if (materials[k].gas) .75f else .94f) *
+                val gas=materials[k/heatLevels].gas;val heat=k%heatLevels
+                val packetSize=(radiusSums[k]/(count/2)).coerceIn(.65f,1.55f)
+                val base=(if(gas) 1.6f else 2.15f)*density*packetSize
+                if(!interacting && !reducedPower && visualTier==0 && heat>=2 && frame.size<=7200) {
+                    paint.strokeWidth=base*(if(heat>=3)3f else 2.2f)
+                    paint.alpha=(dim*(12+heat*3)).toInt().coerceIn(0,255)
+                    native.drawPoints(packedPoints,offsets[k],count,paint)
+                }
+                paint.strokeWidth=base
+                paint.alpha = ((if (gas) .75f else .94f) *
                     dim * 255f).toInt().coerceIn(0,255)
                 native.drawPoints(packedPoints, offsets[k], count, paint)
             }
         }
         if (!searching) {
+            for(probe in world.discoveries.probes) {
+                val point=Offset(viewport.x(probe.x),viewport.y(probe.y));val target=renderedBodies.firstOrNull{it.id==probe.target}
+                val color=if(lightPalette)Color(0xff376e7a) else Color(0xff89dded)
+                drawCircle(color.copy(alpha=.85f*dim),2.dp.toPx(),point)
+                if(world.showTrails && target!=null)drawLine(color.copy(alpha=.2f*dim),point,Offset(viewport.x(target.x),viewport.y(target.y)),.7.dp.toPx())
+            }
+            for(front in world.thermalFronts) {
+                val center=Offset(viewport.x(front.x),viewport.y(front.y))
+                val alpha=(.40f*(1-front.radius/1.8f)*dim).coerceIn(0f,.40f)
+                val color=if(lightPalette)Color(0xffaf693c) else Color(0xffffb67b)
+                val radius=front.radius*unit
+                if(radius>1f){drawCircle(color,radius,center,alpha=alpha*.26f,style=Stroke(5.dp.toPx()));drawCircle(color,radius,center,alpha=alpha,style=Stroke(1.dp.toPx()))}
+            }
             for (impact in world.collisionFlashes) {
                 val alpha = (1f - impact.age / .90f).coerceIn(0f, 1f) * impact.strength * dim
                 if (alpha <= 0f) continue
@@ -436,7 +483,7 @@ internal fun CosmicEnvironment(
     }
     Canvas(skyModifier.onGloballyPositioned { coordinates ->
         val position = coordinates.positionInRoot()
-        world.updateViewport(coordinates.size.width.toFloat(), coordinates.size.height.toFloat(),
+        if(!searching || !world.continuous) world.updateViewport(coordinates.size.width.toFloat(), coordinates.size.height.toFloat(),
             position.x, position.y, displayDensity)
     }) {
         val opacity = dim * sceneFade.value

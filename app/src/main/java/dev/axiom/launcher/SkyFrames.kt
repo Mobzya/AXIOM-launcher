@@ -10,11 +10,15 @@ internal class SkyFrame {
     var tick = 0L
     var world = ""
     var readers = 0
+    var life = CivilizationReading()
+    var lifeEnabled = true
     fun fill(w: LivingWorld,now: Long) {
         count = w.packets.size
         stamp = now
         tick = w.tick
         world = w.id
+        life = w.civilization.reading
+        lifeEnabled = w.lifeEnabled
         if (values.size<count*STRIDE) values = FloatArray(count*STRIDE)
         var at = 0
         for (p in w.packets) {

@@ -48,6 +48,8 @@ internal class LivingWorld(
     val quantum = QuantumExperiment(kotlin.random.Random(seed))
     val civilization = CivilizationSimulation(kotlin.random.Random(seed))
     var lifeEnabled = true
+    var lifeConfig = CivilizationConfig()
+    var lifeLearning = true
     var tick = 0L
     var speed = 1.0
     var gravity = 1.0

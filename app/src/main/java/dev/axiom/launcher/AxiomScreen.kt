@@ -169,7 +169,6 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
     var terminalInitial by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         loadObservation(prefs,world)
-        world.updateGravity(prefs.getFloat("gravity", 1f))
         world.updateMaximumBodies(prefs.getInt("max_bodies",23))
         world.updateWalls(prefs.getBoolean("wall_mode",false))
         world.updateMatterMode(matterModeFromPreference(

@@ -125,5 +125,6 @@ internal class Dynamics(val w: LivingWorld) {
         }
         w.tick++
         if (w.tick%15L==0L) grid.detect(w)
+        w.advanceLife()
     }
 }

@@ -85,7 +85,8 @@ internal data class GrainRenderPair(
     val bodyPrevious:List<CelestialBody> = emptyList(),
     val bodyCurrent:List<CelestialBody> = emptyList(),
     // Null denotes identical packet order. A negative index marks a new packet.
-    val previousOffsets: IntArray? = null
+    val previousOffsets: IntArray? = null,
+    val temperatures:FloatArray=FloatArray(0)
 ) {
     val previousBodiesById = bodyPrevious.associateBy { it.id }
 
@@ -110,9 +111,20 @@ internal class CosmicWorld(
     seed: Int = 42,
     initialMatterMode: MatterMode = MatterMode.BALANCED,
     initialPreset: CosmicPreset = CosmicPreset.DEEP_SPACE,
-    initialGravity: Float = 1f
+    initialGravity: Float = 1f,
+    private val store: ObservatoryStore? = null
 ) {
     private val random = Random(seed)
+    val continuous get()=store!=null
+    private var worldSeed=if(continuous) java.security.SecureRandom().nextLong() else seed.toLong()
+    var worldId by mutableStateOf(java.util.UUID.randomUUID().toString());private set
+    var archiveIds by mutableStateOf(emptyList<String>());private set
+    var saveMessage by mutableStateOf("");private set
+    var escapedMass by mutableStateOf(0.0);private set
+    var escapedHeat by mutableStateOf(0.0);private set
+    private val stellarFuel=HashMap<Int,Double>()
+    private var viewportReady=false
+    private var nextCausalCheck=1f
     var preset by mutableStateOf(initialPreset)
         private set
     // The old cosmetic/bonded matter field remains for older API compatibility.
@@ -152,7 +164,7 @@ internal class CosmicWorld(
         grainFrames = GrainRenderPair(
             if (smooth) old else next,
             next, now, interval,
-            if (smooth) frame.bodyCurrent else emptyList(), sand.summarizeBodies(bodies), previousOffsets
+            if (smooth) frame.bodyCurrent else emptyList(), sand.summarizeBodies(bodies), previousOffsets,sand.temperatures()
         )
     }
     var matterMode by mutableStateOf(initialMatterMode)
@@ -164,7 +176,7 @@ internal class CosmicWorld(
         sand.updateMode(value)
         // In the curated orbital scenes detail mode actually changes the
         // number of physically independent grains, not just an upper bound.
-        reset()
+        if(!continuous)reset()
     }
     var gravity by mutableFloatStateOf(if(initialGravity.isFinite()) initialGravity.coerceIn(.25f,2.2f) else 1f)
         private set
@@ -221,7 +233,7 @@ internal class CosmicWorld(
 
     // Only world simulation time changes. The app picker/keyboard remain at full speed.
     var timeScale by mutableFloatStateOf(
-        if (initialPreset == CosmicPreset.DEEP_SPACE) 1f else .5f)
+        if (continuous || initialPreset == CosmicPreset.DEEP_SPACE) 1f else .5f)
         private set
     var brushPoint by mutableStateOf<SpaceRipple?>(null)
         private set
@@ -237,7 +249,7 @@ internal class CosmicWorld(
     private val particleReplay = ArrayDeque<AstronomicalUniverse.Snapshot>(32)
     private var replayTimer = 0f
     private var accumulator = 0.0
-    var automaticEvents by mutableStateOf(true)
+    var automaticEvents by mutableStateOf(!continuous)
         private set
     var showTrails by mutableStateOf(true)
         private set
@@ -273,7 +285,7 @@ internal class CosmicWorld(
         motion: Boolean = reducedMotion, maths: Boolean = ambientMath,
         ml: Boolean = learningEnabled) {
         if (events && !automaticEvents) scheduleOrdinaryEvent()
-        automaticEvents = events; showTrails = trails; showVectors = vectors
+        automaticEvents = events && !continuous; showTrails = trails; showVectors = vectors
         reducedMotion = motion; ambientMath = maths; learningEnabled = ml
         if (!trails) this.trails = emptyMap()
         if (!ml) { learner = GravityLearner(); learning = LearningReading() }
@@ -365,7 +377,7 @@ internal class CosmicWorld(
     @Synchronized
     fun updateViewport(width:Float,height:Float,x:Float=0f,y:Float=0f,density:Float=1f) {
         if(width<=0 || height<=0 || !width.isFinite() || !height.isFinite())return
-        viewport=UniverseViewport(width,height);rootX=x;rootY=y
+        viewport=UniverseViewport(width,height);viewportReady=true;rootX=x;rootY=y
         displayDensity=density.coerceIn(.5f,8f);alignClock()
     }
     private fun alignClock() {
@@ -383,7 +395,7 @@ internal class CosmicWorld(
         clockWall:Boolean=clockWallsEnabled,accent:Boolean=matchSceneAccent,
         quantumOn:Boolean=quantumEnabled,coupling:Float=quantumCoupling,
         decoherence:Float=quantumDephasing,thermalBalance:Boolean=radiativeClimate) {
-        rareCatastrophes=rare;catastropheRate=rate;hourlyScenes=hourly
+        rareCatastrophes=rare;catastropheRate=rate;hourlyScenes=hourly && !continuous
         scenePool=pool.ifEmpty {setOf(preset)};clockWallsEnabled=clockWall;matchSceneAccent=accent
         quantumEnabled=quantumOn;radiativeClimate=thermalBalance
         if(coupling.isFinite())quantumCoupling=coupling.coerceIn(.1f,3f)
@@ -410,6 +422,7 @@ internal class CosmicWorld(
     fun superposeQuantum(){quantum.resetSuperposition();quantumReading=quantum.reading}
     @Synchronized
     fun checkSceneHour(bucket:Long):Boolean {
+        if(continuous)return false
         val decision=hourCycle.check(bucket,preset,scenePool.toList().sortedBy {it.ordinal},hourlyScenes) ?: return false
         val paused=timeScale==0f
         loadPreset(decision.preset)
@@ -489,7 +502,7 @@ internal class CosmicWorld(
             val detonations=ecosystem.step(duration,latest,gravity,
                 if(learningEnabled && learning.samples>=24)learning.gravity.toFloat().coerceIn(.25f,2.2f) else 1f,
                 radiationDose,civilizationConfig,learningEnabled,
-                if(wallsEnabled)viewport.screenBounds() else SpaceBounds(-2f,-2f,3f,3f),
+                if(wallsEnabled || continuous)viewport.screenBounds() else SpaceBounds(-2f,-2f,3f,3f),
                 if(wallsEnabled && clockWallsEnabled)clockObstacle else null,bounce=wallsEnabled)
             for(bomb in detonations)sand.disruptBody(bomb.bodyId,bomb.energy)
             if(detonations.isNotEmpty())bodies=sand.summarizeBodies(bodies)
@@ -513,9 +526,9 @@ internal class CosmicWorld(
         sand.clear()
         sand.updateMode(matterMode)
         bodies.forEach { body ->
-            sand.seed(body, presetGrainCount(preset, body, matterMode))
+            sand.seed(body, if(continuous) (if(matterMode==MatterMode.DETAILED) 220 else 95) else presetGrainCount(preset, body, matterMode))
         }
-        when (preset) {
+        if(!continuous) when (preset) {
             CosmicPreset.SATURN_RINGS -> sand.seedOrbitalDisk(
                 .50f, .49f, 8f,
                 if (matterMode == MatterMode.DETAILED) 1050 else 355,
@@ -559,7 +572,7 @@ internal class CosmicWorld(
         }
         previousBodies = bodies
         publishGrains(discontinuity = true)
-        if(civilizationConfig.mode!=LifeMode.OFF &&
+        if(!continuous && civilizationConfig.mode!=LifeMode.OFF &&
             (civilizationConfig.mode==LifeMode.SEEDED || preset==CosmicPreset.LIVING_SYSTEM || preset==CosmicPreset.ASTEROID_CORRIDOR)) {
             ecosystem.seedFavorable(if(preset==CosmicPreset.ASTEROID_CORRIDOR)
                 bodies.filterNot {CivilizationSimulation.isAsteroid(it)} else bodies,
@@ -573,22 +586,47 @@ internal class CosmicWorld(
      * settings, pinned apps or system state. Every preset has its own grains. */
     @Synchronized
     fun loadPreset(value: CosmicPreset) {
+        if(continuous)return
         preset = value
         reset()
     }
-    init { seedStartingMatter() }
+    init {
+        seedStartingMatter()
+        if(continuous) {
+            try {
+                val saved=store!!.open()
+                if(saved!=null)restoreWorld(saved) else saveWorld()
+            } catch(e:Exception) {saveMessage="Не удалось открыть сохранение: ${e.message}"}
+            archiveIds=store!!.archiveIds().filter {it!=worldId}
+        }
+    }
     @Synchronized
     fun updateMaximumBodies(value: Int) {
         maxBodies=value.coerceIn(12,64)
         // Existing matter is retained. A lower limit only restricts new creation.
     }
     @Synchronized
-    fun updateWalls(enabled: Boolean) {wallsEnabled=enabled}
+    fun updateWalls(enabled: Boolean) {wallsEnabled=enabled && !continuous}
 
     var lastEncounter by mutableStateOf("none")
         private set
 
     private fun initialBodies(): List<CelestialBody> {
+        if(continuous) {
+            val rng=Random(worldSeed)
+            val count=5+rng.nextInt(2)
+            return List(count) { i ->
+                val angle=2*PI*i/count+rng.nextDouble(-.18,.18)
+                val rad=rng.nextDouble(.20,.35)
+                val hot=i==0 || (i==3 && rng.nextBoolean())
+                val m=rng.nextDouble(.65,if(hot) 4.5 else 2.4).toFloat()
+                val x=(.5+rad*cos(angle)).toFloat();val y=(.5+rad*sin(angle)).toFloat()
+                val drift=rng.nextDouble(.006,.018)
+                CelestialBody(i+1,2,m,1f,x,y,(-sin(angle)*drift).toFloat(),(cos(angle)*drift).toFloat(),
+                    lifetime=3600f,material=if(hot) MatterMaterial.HYDROGEN else listOf(MatterMaterial.ROCK,MatterMaterial.ICE,MatterMaterial.IRON,MatterMaterial.SILICATE)[i%4],
+                    temperature=if(hot)rng.nextInt(2800,4700).toFloat() else rng.nextInt(170,390).toFloat(),stellarClass=if(hot)StellarClass.STAR else StellarClass.CLOUD)
+            }
+        }
         if (preset != CosmicPreset.DEEP_SPACE) return presetBodies(preset,gravity)
         // Deliberately no permanent massive object in the center.
         return listOf(
@@ -1303,11 +1341,14 @@ internal class CosmicWorld(
 
     @Synchronized
     fun shiftPerspective(dx: Float) {
+        if(continuous)return
         depthShift = (depthShift + dx).coerceIn(-1f, 1f)
     }
 
     @Synchronized
     fun reset() {
+        if(continuous && !saveWorld())return
+        if(continuous){worldId=java.util.UUID.randomUUID().toString();worldSeed=java.security.SecureRandom().nextLong();escapedMass=0.0;escapedHeat=0.0;stellarFuel.clear();nextCausalCheck=1f;idSequence=50;eventSerial=0}
         resetSystems()
         sceneRevision++
         publishedIds=IntArray(0)
@@ -1335,7 +1376,7 @@ internal class CosmicWorld(
         eventHistory = emptyList()
         inspectAge = 0f
         nextMathAt = 13f
-        timeScale = if (preset == CosmicPreset.DEEP_SPACE) 1f else .5f
+        timeScale = if (continuous || preset == CosmicPreset.DEEP_SPACE) 1f else .5f
         brushPoint = null
         brushMass = 0f
         cascadeBudget = 0
@@ -1346,6 +1387,7 @@ internal class CosmicWorld(
         physicsFrameNumber = 0L
         impactMoments.clear()
         clearReplay()
+        if(continuous)saveWorld()
     }
 
     /**
@@ -1359,7 +1401,7 @@ internal class CosmicWorld(
     fun step(dt: Float, maxSubsteps:Int=12, budgetNanos:Long=Long.MAX_VALUE) {
         if (!dt.isFinite() || dt <= 0f || timeScale == 0f) return
         val startedAt = System.nanoTime()
-        extremes.advance(dt.coerceAtMost(.1f),automaticEvents && rareCatastrophes,catastropheRate,
+        if(!continuous) extremes.advance(dt.coerceAtMost(.1f),automaticEvents && rareCatastrophes,catastropheRate,
             episode.kind==CosmicEventKind.QUIET && !mathMoment.active)?.let {
             trigger(it,CosmicEventIntensity.CATASTROPHIC)
         }
@@ -1382,6 +1424,53 @@ internal class CosmicWorld(
         }
     }
 
+    private fun causalEvolution(h:Float) {
+        if(elapsed<nextCausalCheck)return
+        val dt=(elapsed-nextCausalCheck+1f).coerceIn(.1f,2f);nextCausalCheck=elapsed+1f
+        val latest=sand.summarizeBodies(bodies)
+        stellarFuel.keys.retainAll(latest.map {it.id}.toSet())
+        val groups=sand.grains.groupBy {it.owner}
+        bodies=latest.map { body ->
+            val group=groups[body.id] ?: return@map body
+            if(body.nature!=CelestialNature.ORDINARY)return@map body
+            val gas=group.sumOf {if(it.material.gas) it.mass.toDouble() else 0.0}/body.mass
+            val type=when {gas>.55 && body.temperature>2300 && body.mass>.4f -> StellarClass.STAR;gas>.60 -> StellarClass.CLOUD;else->StellarClass.PLANET}
+            if(type==StellarClass.STAR) {
+                val fuel=stellarFuel.getOrPut(body.id){body.mass.toDouble()}
+                val used=min(fuel,body.mass*.0008*dt*(body.temperature/3000f).coerceIn(.5f,3f))
+                stellarFuel[body.id]=fuel-used
+                // Fuel is an explicit effective reservoir: record heat added to the existing grains.
+                if(used>0)for(p in group)p.heat+=used*.003*p.mass/body.mass
+                if(fuel>0 && fuel-used<=0 && episode.kind==CosmicEventKind.QUIET) {
+                    eventSerial++
+                    episode=CosmicEpisode(CosmicEventKind.SUPERNOVA,0f,16f,body.x,body.y,eventSerial,CosmicEventIntensity.MAJOR,0f,body.id)
+                    eventHistory=(eventHistory+"Сверхновая №${body.id}: исчерпано топливо").takeLast(10)
+                }
+            }
+            body.copy(stellarClass=type)
+        }
+    }
+    @Synchronized fun saveWorld():Boolean {
+        val disk=store ?: return true
+        return try {
+            disk.save(ObservatorySnapshot(worldId,worldSeed,elapsed,timeScale,idSequence,eventSerial,sand.snapshot(),bodies,ecosystem.snapshot(),quantum.snapshot(),episode,radiationDose.toMap(),doseSerial,exposedBodies.toSet(),eventHistory,escapedMass,escapedHeat,gravity,learner.snapshot(),stellarFuel.toMap()))
+            archiveIds=disk.archiveIds().filter {it!=worldId};saveMessage="Мир сохранён";true
+        } catch(e:Exception){saveMessage="Ошибка сохранения: ${e.message}";false}
+    }
+    private fun restoreWorld(s:ObservatorySnapshot) {
+        resetSystems();worldId=s.id;worldSeed=s.seed;elapsed=s.elapsed;timeScale=s.speed;idSequence=s.nextBody;eventSerial=s.eventSerial
+        gravity=s.gravity;sand.restore(s.particles);bodies=s.bodies;previousBodies=bodies
+        ecosystem.restore(s.life);civilization=ecosystem.reading;quantum.restore(s.quantum);quantumReading=quantum.reading
+        episode=s.episode;radiationDose.putAll(s.radiation);doseSerial=s.doseSerial;exposedBodies.addAll(s.exposed)
+        eventHistory=s.history;escapedMass=s.escapedMass;escapedHeat=s.escapedHeat;learner.restore(s.learner);learning=learner.reading
+        stellarFuel.clear();stellarFuel.putAll(s.stellarFuel);nextCausalCheck=elapsed+1f
+        accumulator=0.0;observationBefore=emptyList();trails=emptyMap();clearReplay();publishGrains(discontinuity=true);observeWorld(.12f);sceneRevision++
+    }
+    @Synchronized fun restoreArchive(id:String) {
+        val disk=store ?: return
+        if(id==worldId)return
+        try {val snapshot=disk.load(id);if(!saveWorld())return;restoreWorld(snapshot);saveWorld()} catch(e:Exception){saveMessage="Ошибка архива: ${e.message}"}
+    }
     private fun advance(h: Float) {
         elapsed += h
         inspectAge += h
@@ -1421,14 +1510,14 @@ internal class CosmicWorld(
                 episode = CosmicEpisode()
                 // Next start was scheduled when this episode began.
             } else episode = active.copy(age = active.age + h)
-        } else if (automaticEvents && !mathMoment.active && elapsed >= eventAt) {
+        } else if (!continuous && automaticEvents && !mathMoment.active && elapsed >= eventAt) {
             trigger(chooseEvent(), chooseIntensity())
         }
 
         // New matter enters only through a visibly incoming, independent
         // spherical cluster. This is deliberately infrequent and separate
         // from collisions, which conserve the total number of grains.
-        if (automaticEvents && (preset == CosmicPreset.DEEP_SPACE ||
+        if (!continuous && automaticEvents && (preset == CosmicPreset.DEEP_SPACE ||
             preset == CosmicPreset.PROTOPLANETARY) &&
             elapsed >= spawnAt) {
             spawnAt = elapsed + 92f + random.nextFloat() * 64f
@@ -1440,12 +1529,17 @@ internal class CosmicWorld(
         val prior = bodies
         sand.step(h,gravity,episode,wallsEnabled,viewport.screenBounds(),
             if(clockWallsEnabled)clockObstacle else null)
+        if(continuous && viewportReady) {
+            val lost=sand.escape(viewport.screenBounds(0f))
+            if(lost.first>0){escapedMass+=lost.first;escapedHeat+=lost.second;bodies=sand.summarizeBodies(bodies)}
+        }
         val impact = sand.lastImpact
         if (impact != null && elapsed - lastFlashAt >= .18f) {
             collisionFlashes = (collisionFlashes + impact).takeLast(4)
             lastFlashAt = elapsed
         }
         advanceSystems(h)
+        if(continuous)causalEvolution(h)
         physicsFrameNumber++
         // Grain positions are published EVERY physics frame, but 4500-grain
         // clouds do not need to rebuild the body's Compose State, object

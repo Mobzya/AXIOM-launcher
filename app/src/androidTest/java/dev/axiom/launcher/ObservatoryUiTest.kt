@@ -42,6 +42,7 @@ class ObservatoryUiTest {
             snapshot("01-home")
             click("Космос")
             assertTrue(visible("Живая вселенная"))
+            val measurementStart = android.os.SystemClock.elapsedRealtime()
             click("Сохранить мир")
             android.os.SystemClock.sleep(1200)
             val a=store.open()!!
@@ -51,6 +52,16 @@ class ObservatoryUiTest {
             val b=store.open()!!
             assertEquals(a.id,b.id)
             assertTrue("Physics stopped: ${a.elapsed} -> ${b.elapsed}",b.elapsed>a.elapsed+1)
+            android.os.SystemClock.sleep(10_000)
+            val measurementEnd = android.os.SystemClock.elapsedRealtime()
+            click("Сохранить мир")
+            android.os.SystemClock.sleep(1500)
+            val later = store.open()!!
+            val wallSeconds = (measurementEnd - measurementStart) / 1000.0
+            val simSeconds = later.elapsed - a.elapsed
+            android.util.Log.i("AXIOM_UI", "simulationSeconds=$simSeconds wallSeconds=$wallSeconds ratio=${simSeconds / wallSeconds}")
+            assertEquals(a.id, later.id)
+            assertTrue("Simulation stopped during extended observation", later.elapsed > b.elapsed + 1)
             assertTrue(visible("Новая вселенная"))
             click("Новая вселенная")
             click("Создать")
@@ -81,6 +92,46 @@ class ObservatoryUiTest {
             }
         } finally {device.setOrientationNatural()}
     }
+    @Test fun densePlanetAndOrbitingRingInBothThemes() {
+        val prefs = instrumentation.targetContext.getSharedPreferences("axiom_prefs", android.content.Context.MODE_PRIVATE)
+        val oldTheme = prefs.getString("theme_mode", null)
+        val disk = store
+        val previous = disk.open() ?: run {
+            CosmicWorld(store = disk)
+            checkNotNull(disk.open())
+        }
+        try {
+            val planet = CelestialBody(101, 2, 6f, 1f, .29f, .60f, 0f, 0f, temperature = 220f)
+            val host = CelestialBody(102, 2, 4f, 1f, .69f, .60f, 0f, 0f,
+                temperature = 170f, material = MatterMaterial.ICE)
+            val universe = AstronomicalUniverse().apply { continuumPhysics = true; advancedMatter = true }
+            universe.seed(planet, 520)
+            universe.seed(host, 200)
+            universe.seedOrbitalDisk(host.x, host.y, host.mass, 128, .086f, .128f, rocky = true, totalMass = .22f)
+            repeat(480) { universe.step(1f / 60, 1f) }
+            val fixture = previous.copy(
+                id = java.util.UUID.randomUUID().toString(), elapsed = 8f, speed = 0f,
+                nextBody = 103, episode = CosmicEpisode(), particles = universe.snapshot(),
+                bodies = universe.summarizeBodies(listOf(planet, host)), fronts = emptyList(),
+                accretion = emptyMap(), compactMergers = emptyList(), discovery = DiscoveryState()
+            )
+            for (theme in listOf("DARK", "LIGHT")) {
+                disk.save(fixture)
+                assertTrue(prefs.edit().putString("theme_mode", theme).commit())
+                ActivityScenario.launch(MainActivity::class.java).use {
+                    assertTrue(visible("Космос"))
+                    assertTrue(device.wait(Until.hasObject(By.descStartsWith("Время ")), 10_000))
+                    device.waitForIdle(1_000)
+                    snapshot("08-packing-${theme.lowercase(java.util.Locale.ROOT)}")
+                }
+                android.os.SystemClock.sleep(350)
+            }
+        } finally {
+            disk.save(previous)
+            prefs.edit().putString("theme_mode", oldTheme).commit()
+        }
+    }
+
     @Test fun collisionFieldUsesTheActualRenderedClockInk() {
         val raster=rasterClock("08:08",108f,-4f)
         val w=raster.bitmap.width;val h=raster.bitmap.height

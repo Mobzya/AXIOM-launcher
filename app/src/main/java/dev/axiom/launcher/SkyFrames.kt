@@ -10,6 +10,7 @@ internal class SkyFrame {
     var tick = 0L
     var world = ""
     var readers = 0
+    var radiation = emptyList<RadiationPulse>()
     var life = CivilizationReading()
     var lifeEnabled = true
     fun fill(w: LivingWorld,now: Long) {
@@ -17,6 +18,7 @@ internal class SkyFrame {
         stamp = now
         tick = w.tick
         world = w.id
+        radiation = w.radiation.pulses.toList()
         life = w.civilization.reading
         lifeEnabled = w.lifeEnabled
         if (values.size<count*STRIDE) values = FloatArray(count*STRIDE)

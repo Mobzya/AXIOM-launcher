@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -175,6 +176,22 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
             prefs.getString("matter_mode", MatterMode.BALANCED.name)))
     }
     val lifecycle=LocalLifecycleOwner.current.lifecycle
+    // The simulation clock lives at Activity scope, not in the Canvas.
+    // Opening the bottom sheet, search or changing the render state cannot cancel it.
+    LaunchedEffect(world,lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            withContext(Dispatchers.Default) {
+                var previous=System.nanoTime()
+                while(kotlinx.coroutines.currentCoroutineContext().isActive) {
+                    val start=System.nanoTime()
+                    val dt=((start-previous)/1e9).toFloat().coerceIn(0f,.1f);previous=start
+                    world.step(dt,maxSubsteps=4,budgetNanos=15_000_000L)
+                    val period=if(world.matterMode==MatterMode.DETAILED)33_333_333L else 16_666_667L
+                    delay(((period-(System.nanoTime()-start))/1_000_000L).coerceAtLeast(1L))
+                }
+            }
+        }
+    }
     LaunchedEffect(world,lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {

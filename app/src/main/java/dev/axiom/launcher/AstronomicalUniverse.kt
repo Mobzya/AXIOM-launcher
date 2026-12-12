@@ -868,6 +868,32 @@ internal class AstronomicalUniverse {
         return true
     }
 
+    /** Scaled stellar death. The inner fraction becomes one real gravitating
+     * remnant; the remaining packets escape as ejecta. Mass and COM momentum
+     * remain in the solver. Relative motion becomes heat; the subgrid binding
+     * energy is approximate (not a relativistic stellar structure model). */
+    fun formRemnant(body:CelestialBody):CelestialBody? {
+        val group=grains.filter {it.owner==body.id}
+        if(group.isEmpty())return null
+        val heat=group.sumOf{it.heat}
+        if(group.size>1 && disruptBody(body.id,heat*.20))group.forEach{it.heat*=.80}
+        val ordered=group.sortedBy{val dx=it.x-body.x;val dy=it.y-body.y;dx*dx+dy*dy}
+        val inner=ordered.take((group.size*.68).toInt().coerceIn(1,group.size))
+        val mass=inner.sumOf{it.mass.toDouble()}
+        val x=inner.sumOf{it.mass.toDouble()*it.x}/mass;val y=inner.sumOf{it.mass.toDouble()*it.y}/mass
+        val vx=inner.sumOf{it.mass.toDouble()*it.vx}/mass;val vy=inner.sumOf{it.mass.toDouble()*it.vy}/mass
+        val thermal=inner.sumOf{it.heat+it.mass*thermalPotential(it.material)+.5*it.mass*((it.vx-vx)*(it.vx-vx)+(it.vy-vy)*(it.vy-vy))}
+        val spin=inner.sumOf{it.mass*((it.x-x)*(it.vy-vy)-(it.y-y)*(it.vx-vx))}
+        val ids=inner.mapTo(HashSet<Int>()){it.id}
+        group.forEach{it.owner=-1}
+        grains.removeAll{it.id in ids}
+        val core=SandGrain(inner.minOf{it.id},x.toFloat(),y.toFloat(),vx.toFloat(),vy.toFloat(),mass.toFloat(),thermal,MatterMaterial.CARBON,body.id)
+        grains.add(core);grains.sortBy{it.id};centralRadius[body.id]=.003
+        val nature=when {body.mass>=8f->CelestialNature.BLACK_HOLE;body.mass>=4f->CelestialNature.NEUTRON_STAR;else->CelestialNature.WHITE_DWARF}
+        releaseMergerFlare(body.id)
+        return body.copy(mass=core.mass,x=core.x,y=core.y,vx=core.vx,vy=core.vy,temperature=(core.heat/(core.mass*.000001)).toFloat(),nature=nature,spinAngularMomentum=body.spinAngularMomentum+spin,stellarClass=StellarClass.STAR)
+    }
+
     /** Isotropic stellar heating and radiative cooling of ordinary worlds.
      * Warmth is transferred from the actual star's finite thermal reservoir;
      * cooling is recorded in radiatedHeat. This supplies a stable climate after
@@ -875,7 +901,7 @@ internal class AstronomicalUniverse {
     fun exchangeStellarRadiation(bodies:List<CelestialBody>,dt:Float) {
         if(dt<=0 || !dt.isFinite())return
         buildCenters()
-        val sources=bodies.filter {it.stellarClass==StellarClass.STAR && it.temperature>1000}
+        val sources=bodies.filter {it.stellarClass==StellarClass.STAR && it.nature!=CelestialNature.BLACK_HOLE && it.temperature>1000}
         val fraction=1-kotlin.math.exp(-dt/7.0)
         for(body in bodies) {
             if(body.stellarClass!=StellarClass.PLANET || body.nature!=CelestialNature.ORDINARY)continue

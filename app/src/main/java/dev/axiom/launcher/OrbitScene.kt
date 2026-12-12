@@ -102,7 +102,9 @@ internal fun CosmicEnvironment(
     }
     val materials = MatterMaterial.entries
     val heatLevels=4
-    val bins=materials.size*heatLevels
+    // Separate actual packet sizes within each material/temperature bin.
+    val sizeLevels=3
+    val bins=materials.size*heatLevels*sizeLevels
     val counts = remember { IntArray(bins) }
     val offsets = remember { IntArray(bins) }
     val cursors = remember { IntArray(bins) }
@@ -136,7 +138,7 @@ internal fun CosmicEnvironment(
     }
     val nativePaints = remember(lightPalette) {
         List(bins) { index ->
-            val material=materials[index/heatLevels];val heat=index%heatLevels
+            val material=materials[index/(heatLevels*sizeLevels)];val heat=(index/sizeLevels)%heatLevels
             val c=material.argb
             val ramp=intArrayOf(0xff91abc8.toInt(),0xffe6a36f.toInt(),0xffffb16d.toInt(),0xffc7dcff.toInt())
             val t=if(heat==0) .14f else .28f+heat*.15f
@@ -306,7 +308,9 @@ internal fun CosmicEnvironment(
                 val oldTemp=if(hasPrevious)snapshot.previousTemperatures.getOrElse(previous/4){targetTemp} else targetTemp
                 val temp=oldTemp+(targetTemp-oldTemp)*blend
                 val level=when {temp<550->0;temp<1800->1;temp<5000->2;else->3}
-                val bin=material*heatLevels+level
+                val diameter=2f*frame[i+2]*unit
+                val sizeClass=if(!world.continuous || visualTier>=2)1 else when {diameter<1.6f*density->0;diameter<3f*density->1;else->2}
+                val bin=(material*heatLevels+level)*sizeLevels+sizeClass
                 pointMaterials[visible++] = bin
                 counts[bin] += 2
                 radiusSums[bin]+=frame[i+2]
@@ -339,7 +343,7 @@ internal fun CosmicEnvironment(
                 if (luminous != null) {
                     val x = viewport.x(luminous.x)
                     val y = viewport.y(luminous.y)
-                    val radius = unit * .53f
+                    val radius = (structureRadius(luminous)*unit*5f).coerceIn(unit*.06f,unit*.38f)
                     val shader = stellarGlows[if (luminous.stellarClass == StellarClass.QUASAR) 1 else 0]
                     glowMatrix.setScale(radius, radius)
                     glowMatrix.postTranslate(x, y)
@@ -385,7 +389,10 @@ internal fun CosmicEnvironment(
             }
             if (!interacting && visualTier==0) for (body in renderedBodies) {
                 if (body.stellarClass != StellarClass.PLANET || body.nature != CelestialNature.ORDINARY) continue
-                val radius = structureRadius(body) * unit
+                val surface=world.surfaceReadings[body.id]
+                // Do not paint a planet-shaped halo over a hollow or detached cloud.
+                if(world.continuous && (surface==null || surface.connectedMass<.70*body.mass))continue
+                val radius = (if(world.continuous)surface!!.radius.toFloat() else structureRadius(body)) * unit
                 if (radius < 4.dp.toPx()) continue
                 val x = viewport.x(body.x)
                 val y = viewport.y(body.y)
@@ -399,6 +406,7 @@ internal fun CosmicEnvironment(
                 shader.setLocalMatrix(glowMatrix)
                 glowPaint.shader = shader
                 glowPaint.alpha = (dim * 255f).toInt()
+                glowPaint.alpha=(dim*112f).toInt()
                 native.drawCircle(x, y, radius, glowPaint)
             }
             for (body in renderedBodies) {
@@ -434,7 +442,7 @@ internal fun CosmicEnvironment(
                 val count = counts[k]
                 if (count == 0) continue
                 val paint = nativePaints[k]
-                val gas=materials[k/heatLevels].gas;val heat=k%heatLevels
+                val gas=materials[k/(heatLevels*sizeLevels)].gas;val heat=(k/sizeLevels)%heatLevels
                 val radius = radiusSums[k] / (count / 2)
                 val base = if (world.continuous) {
                     // Show the projected packet footprint with a subpixel

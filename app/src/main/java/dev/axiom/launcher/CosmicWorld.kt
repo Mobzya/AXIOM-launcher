@@ -1513,11 +1513,18 @@ internal class CosmicWorld(
             body.copy(stellarClass=type)
         }
     }
+    private fun captureWorld()=ObservatorySnapshot(worldId,worldSeed,elapsed,timeScale,idSequence,eventSerial,sand.snapshot(),bodies,ecosystem.snapshot(),quantum.snapshot(),episode,radiationDose.toMap(),doseSerial,exposedBodies.toSet(),eventHistory,escapedMass,escapedHeat,gravity,learner.snapshot(),stellarFuel.toMap(),worldRandom.state,lifeRandom.state,quantumRandom.state,meteorWaves,nextMeteorWave,nextCausalCheck,compactMergers,compactMergerCount,accretionLight,thermalFronts,discovery.state)
+    /** Capture under the simulation lock; serialize and fsync only on IO, outside it. */
+    fun autoSaveWorld():Boolean {
+        val disk=store ?: return true
+        val capture=synchronized(this){if(!canSave)return false; disk.nextSequence() to captureWorld()}
+        return try {disk.save(capture.second,capture.first)} catch(e:Exception){synchronized(this){if(worldId==capture.second.id)saveMessage="Ошибка автосохранения: ${e.message}"};false}
+    }
     @Synchronized fun saveWorld():Boolean {
         val disk=store ?: return true
         if(!canSave)return false
         return try {
-            disk.save(ObservatorySnapshot(worldId,worldSeed,elapsed,timeScale,idSequence,eventSerial,sand.snapshot(),bodies,ecosystem.snapshot(),quantum.snapshot(),episode,radiationDose.toMap(),doseSerial,exposedBodies.toSet(),eventHistory,escapedMass,escapedHeat,gravity,learner.snapshot(),stellarFuel.toMap(),worldRandom.state,lifeRandom.state,quantumRandom.state,meteorWaves,nextMeteorWave,nextCausalCheck,compactMergers,compactMergerCount,accretionLight,thermalFronts,discovery.state))
+            disk.save(captureWorld())
             archiveIds=disk.archiveIds().filter{it!=worldId};saveMessage="Мир сохранён";true
         } catch(e:Exception){saveMessage="Ошибка сохранения: ${e.message}";false}
     }

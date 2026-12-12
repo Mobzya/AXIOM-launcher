@@ -1211,7 +1211,7 @@ internal class AstronomicalUniverse {
     fun step(dt: Float, gravity: Float,
         episode: CosmicEpisode = CosmicEpisode(),
         walls: Boolean = false, bounds:SpaceBounds=SpaceBounds(),
-        clock:ClockObstacle?=null) {
+        clock:ClockObstacle?=null,clockOnly:Boolean=false) {
         if (grains.isEmpty() || !dt.isFinite() || dt <= 0f || !gravity.isFinite()) return
         ensureCapacity()
         lastImpact = null
@@ -1262,6 +1262,9 @@ internal class AstronomicalUniverse {
                         p.y = 2*(bounds.bottom-r)-p.y; p.vy = -p.vy
                         interruptedPath[i] = true
                     }
+                }
+                if(walls || clockOnly) {
+                    val r=p.collisionRadius.toFloat()
                     clock?.collide(p.x,p.y,p.vx,p.vy,r)?.let {
                         p.x=it.x;p.y=it.y;p.vx=it.vx;p.vy=it.vy
                         interruptedPath[i] = true

@@ -13,6 +13,8 @@ internal class SkyFrame {
     var radiation = emptyList<RadiationPulse>()
     var life = CivilizationReading()
     var lifeEnabled = true
+    var lifeRoutes = true
+    var lifeCenters = emptyMap<Int,Pair<Float,Float>>()
     fun fill(w: LivingWorld,now: Long) {
         count = w.packets.size
         stamp = now
@@ -21,6 +23,13 @@ internal class SkyFrame {
         radiation = w.radiation.pulses.toList()
         life = w.civilization.reading
         lifeEnabled = w.lifeEnabled
+        lifeRoutes = w.lifeConfig.routes
+        val relevant=(life.colonies.map { it.bodyId }+life.ships.map { it.target }).toHashSet()
+        val centers=HashMap<Int,DoubleArray>()
+        if(relevant.isNotEmpty()) for(p in w.packets) if(p.owner in relevant) {
+            val c=centers.getOrPut(p.owner) { DoubleArray(3) }; c[0]+=p.mass; c[1]+=p.mass*p.x; c[2]+=p.mass*p.y
+        }
+        lifeCenters=centers.mapValues { (_,c)-> (c[1]/c[0]).toFloat() to (c[2]/c[0]).toFloat() }
         if (values.size<count*STRIDE) values = FloatArray(count*STRIDE)
         var at = 0
         for (p in w.packets) {

@@ -155,6 +155,20 @@ internal fun CosmicEnvironment(world: UniverseSession,cam: Camera,search: Boolea
         world.frames.read { a,b ->
             layer.draw(drawContext.canvas.nativeCanvas,a,b,cam,size.width,size.height,dim,inspect,stamp)
         }
+        val life=world.stats.civilization
+        val scale=size.minDimension*cam.zoom
+        fun screen(x:Float,y:Float)=Offset(size.width*.5f+(x-cam.center.x)*scale,size.height*.5f+(y-cam.center.y)*scale)
+        val ink=if(light) androidx.compose.ui.graphics.Color(0xff41665c) else androidx.compose.ui.graphics.Color(0xffa4e7cd)
+        if(world.stats.lifeEnabled) {
+            for(c in life.colonies) world.stats.objects.firstOrNull { it.id==c.bodyId }?.let { obj ->
+                drawCircle(ink.copy(alpha=.65f*dim),radius=(obj.radius*scale+4).toFloat().coerceIn(5f,120f),center=screen(obj.x,obj.y),style=androidx.compose.ui.graphics.drawscope.Stroke(1.2f))
+            }
+            for(ship in life.ships) {
+                val pos=screen(ship.x,ship.y)
+                drawCircle(ink.copy(alpha=.95f*dim),radius=2.7f,center=pos)
+                drawLine(ink.copy(alpha=.45f*dim),pos,screen(ship.x-ship.vx*.12f,ship.y-ship.vy*.12f),1.2f)
+            }
+        }
         if (!inspect && world.mathMoment.active) drawMathMoment(world.mathMoment,dim,formula)
     }
 }

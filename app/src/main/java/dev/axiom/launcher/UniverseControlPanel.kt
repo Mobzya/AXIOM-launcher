@@ -482,6 +482,15 @@ private fun EnvironmentPage(world:CosmicWorld,onPersist:()->Unit) {
         var experiments by remember { mutableStateOf(false) }
         Action(if(experiments) "Скрыть эксперименты" else "Ручные физические эксперименты"){experiments=!experiments}
         if(experiments)EventControls(world,onPersist)
+        NoteCard("Оформление") {
+            Toggle("Смена фона каждый час","Только оформление; материя, колонии и время мира не сбрасываются.",world.hourlyScenes){world.configureCosmos(hourly=it);onPersist()}
+            Toggle("Смена цветового акцента","Акцент соответствует выбранной палитре космоса.",world.matchSceneAccent){world.configureCosmos(accent=it);onPersist()}
+            var choose by remember{mutableStateOf(false)}
+            Action("Фон · "+world.appearancePreset.title){choose=!choose}
+            if(choose)FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                for(item in CosmicPreset.entries)Choice(item.title,world.appearancePreset==item){world.selectAppearance(item);choose=false;onPersist()}
+            }
+        }
     }
     Toggle("Следы орбит","Показывать историю движения тел",world.showTrails) {
         world.configureObservation(trails=it); onPersist()
@@ -498,7 +507,7 @@ private fun EnvironmentPage(world:CosmicWorld,onPersist:()->Unit) {
     Toggle("Обучение на орбитах","Локальная регрессия по движениям тел",world.learningEnabled) {
         world.configureObservation(ml=it); onPersist()
     }
-    if(!world.continuous) Toggle("Отражающие границы","Стены почти у краёв всего экрана, включая область над часами",world.wallsEnabled) {
+    Toggle("Отражающие границы","Включено: отражение от краёв. Выключено: улетевшие частицы исчезают.",world.wallsEnabled) {
         world.updateWalls(it); onPersist()
     }
     Toggle("Часы — физическая стена","Контур совпадает с видимыми цифрами и обновляется каждую минуту",world.clockWallsEnabled) {
@@ -527,7 +536,7 @@ private fun EnvironmentPage(world:CosmicWorld,onPersist:()->Unit) {
     Text("Последний расчёт · ${number(world.physicsCostMs.toDouble(),1)} мс. Частота зависит от нагрузки и телефона.",
         color=AX_GRAY,fontSize=11.sp,lineHeight=17.sp)
     var message by remember { mutableStateOf("") }
-    Action("↶  Вернуться на 3 секунды") {
+    if(!world.continuous) Action("↶  Вернуться на 3 секунды") {
         message=if(world.rewind(3)) "Восстановлено сохранённое состояние" else "Нужно немного истории движения"
     }
     if(!world.continuous) Action("↺  Начать текущую сцену заново") { world.reset();message="Сцена перезапущена" }
@@ -662,7 +671,7 @@ private fun PersistentWorldPage(world:CosmicWorld) {
     val scope=androidx.compose.runtime.rememberCoroutineScope()
     var confirm by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    SectionIntro("Живая вселенная","Фиксированный экран · открытые границы · один мир до ручного перезапуска.")
+    SectionIntro("Живая вселенная","Фиксированный экран · один мир до ручного перезапуска.")
     // Primary actions above fold, not below four tall telemetry cards.
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch {try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){world.saveWorld()}}finally{busy=false}}},modifier=Modifier.weight(1f).semantics{contentDescription="Сохранить мир"}) {Text("Сохранить мир",fontSize=12.sp)}
@@ -674,13 +683,8 @@ private fun PersistentWorldPage(world:CosmicWorld) {
     }
     Text("Улетевшая масса: "+number(world.escapedMass,3)+" · тепло: "+number(world.escapedHeat,5),color=AX_GRAY,fontSize=12.sp)
     if(confirm) androidx.compose.material3.AlertDialog(onDismissRequest={confirm=false},
-        title={Text("Новая вселенная")},text={Text("Текущий мир сохранится в архиве. Новый мир будет создан из нового начального распределения материи.")},
+        title={Text("Новая вселенная")},text={Text("Текущий мир будет заменён новым. Перемотка отключена.")},
         confirmButton={TextButton(onClick={confirm=false;busy=true;scope.launch{try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){world.reset()}}finally{busy=false}}}){Text("Создать")}},
         dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
-    if(!busy)Action("Ответвить историю") {busy=true;scope.launch{try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){world.branchWorld()}}finally{busy=false}}}
     Text(world.saveMessage,color=AX_GRAY,fontSize=12.sp)
-    if(world.eventHistory.isNotEmpty()) NoteCard("Хроника мира") {world.eventHistory.asReversed().forEach{Text(it,color=AX_GRAY,fontSize=12.sp)}}
-    Text("Архив миров",color=AX_WHITE,fontSize=15.sp)
-    if(world.archiveIds.isEmpty())Text("Пока пусто",color=AX_GRAY,fontSize=12.sp)
-    if(!busy)for(id in world.archiveIds)Action("Восстановить · "+id.take(12)) {busy=true;scope.launch{try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){world.restoreArchive(id)}}finally{busy=false}}}
 }

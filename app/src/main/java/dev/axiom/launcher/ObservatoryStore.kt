@@ -17,7 +17,7 @@ internal data class ObservatorySnapshot(
     val randomState:Long=seed,val lifeState:Long=seed+725,val quantumState:Long=seed+251,
     val waves:Int=0,val waveAt:Float=0f,val nextCausal:Float=elapsed+1f,
     val compactMergers:List<CompactMerger> = emptyList(),val mergerCount:Int=0,
-    val accretion:Map<Int,Float> = emptyMap(),val fronts:List<ThermalFront> = emptyList()
+    val accretion:Map<Int,Float> = emptyMap(),val fronts:List<ThermalFront> = emptyList(),val discovery:DiscoveryState=DiscoveryState()
 )
 internal object ObservatoryCodec {
     private const val MAGIC=0x41584f32
@@ -25,7 +25,7 @@ internal object ObservatoryCodec {
     fun encode(s:ObservatorySnapshot):ByteArray {
         val bytes=ByteArrayOutputStream()
         DataOutputStream(bytes).use { o -> with(o) {
-            writeInt(MAGIC);writeInt(4);writeUTF(s.id);writeLong(s.seed)
+            writeInt(MAGIC);writeInt(5);writeUTF(s.id);writeLong(s.seed)
             writeFloat(s.elapsed);writeFloat(s.speed);writeInt(s.nextBody);writeInt(s.eventSerial)
             val p=s.particles
             writeInt(p.heat.size);p.values.forEach { writeFloat(it) };p.heat.forEach { writeDouble(it) };p.metadata.forEach { writeInt(it) }
@@ -68,6 +68,10 @@ internal object ObservatoryCodec {
             writeInt(s.accretion.size);s.accretion.toSortedMap().forEach{(k,v)->writeInt(k);writeFloat(v)}
             writeInt(s.fronts.size);for(f in s.fronts){writeFloat(f.x);writeFloat(f.y);writeFloat(f.radius);writeDouble(f.energy)}
             writeInt(p.mixtures.size);p.mixtures.toSortedMap().forEach{(id,c)->writeInt(id);c.forEach{writeDouble(it)}}
+            val z=s.discovery;writeInt(z.nextProbe);writeInt(z.lost);writeFloat(z.clock);writeFloat(z.cooldown)
+            writeInt(z.biospheres.size);for(b in z.biospheres){writeInt(b.id);writeDouble(b.biomass);writeDouble(b.diversity);writeDouble(b.tolerance);writeDouble(b.age);writeInt(b.extinctions)}
+            writeInt(z.probes.size);for(p in z.probes){writeInt(p.id);writeInt(p.source);writeInt(p.target);listOf(p.x,p.y,p.vx,p.vy,p.fuel,p.age).forEach{writeFloat(it)}}
+            writeInt(z.readings.size);for(p in z.readings){writeInt(p.probeId);writeInt(p.bodyId);writeFloat(p.time);writeDouble(p.temperature);writeDouble(p.water);writeDouble(p.radiation);writeDouble(p.shielding)}
         } }
         val payload=bytes.toByteArray();require(payload.size<LIMIT)
         return ByteArrayOutputStream().also { b->DataOutputStream(b).use {it.writeLong(CRC32().apply {update(payload)}.value);it.write(payload)} }.toByteArray()
@@ -76,7 +80,7 @@ internal object ObservatoryCodec {
         require(bytes.size in 24..LIMIT)
         return DataInputStream(ByteArrayInputStream(bytes)).use { i -> with(i) {
             require(readLong()==CRC32().apply {update(bytes,8,bytes.size-8)}.value)
-            require(readInt()==MAGIC);val version=readInt();require(version in 1..4)
+            require(readInt()==MAGIC);val version=readInt();require(version in 1..5)
             fun count(max:Int)=readInt().also {require(it in 0..max)}
             fun f()=readFloat().also {require(it.isFinite())}
             fun d()=readDouble().also {require(it.isFinite())}
@@ -123,7 +127,14 @@ internal object ObservatoryCodec {
                 val fronts=if(version>=3)List(count(4)){ThermalFront(f(),f(),f(),pos())} else emptyList()
                 val mixtures=if(version>=4)buildMap{repeat(count(n)){val key=readInt();val c=DoubleArray(3){pos()};require(kotlin.math.abs(c.sum()-1)<1e-6);put(key,c)}} else emptyMap()
                 require(mixtures.keys.all{key->(0 until n).any{meta[it*3]==key}})
-                old.copy(fronts=fronts,particles=p.copy(nextId=nextGrain,mixtures=mixtures),randomState=random,lifeState=lifeRng,quantumState=quantumRng,waves=waves,waveAt=waveAt,nextCausal=causal,compactMergers=compact,mergerCount=mergers,accretion=accretion)
+                val discovery=if(version>=5){
+                    val nextProbe=count(Int.MAX_VALUE);val lostProbes=count(Int.MAX_VALUE);val clock=f();val cooldown=f()
+                    val bios=List(count(64)){Biosphere(readInt(),pos(),pos(),pos(),pos(),count(Int.MAX_VALUE))}
+                    val probes=List(count(6)){ResearchProbe(readInt(),readInt(),readInt(),f(),f(),f(),f(),f(),f())}
+                    val reports=List(count(32)){ProbeReading(readInt(),readInt(),f(),pos(),pos(),pos(),pos())}
+                    DiscoveryState(bios,probes,reports,nextProbe,lostProbes,clock,cooldown)
+                }else DiscoveryState()
+                old.copy(discovery=discovery,fronts=fronts,particles=p.copy(nextId=nextGrain,mixtures=mixtures),randomState=random,lifeState=lifeRng,quantumState=quantumRng,waves=waves,waveAt=waveAt,nextCausal=causal,compactMergers=compact,mergerCount=mergers,accretion=accretion)
             }
             require(available()==0);result
         } }

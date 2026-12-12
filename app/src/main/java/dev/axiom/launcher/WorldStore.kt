@@ -1,0 +1,145 @@
+package dev.axiom.launcher
+
+import java.io.*
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.*
+import java.util.UUID
+import java.util.zip.CRC32
+
+private class UnknownFormat : IOException("Несовместимая версия мира")
+private fun checksum(data: ByteArray) = CRC32().apply { update(data) }.value
+private fun binary(body: DataOutputStream.() -> Unit): ByteArray =
+    ByteArrayOutputStream().also { DataOutputStream(it).use(body) }.toByteArray()
+
+internal object Checkpoint {
+    const val LIMIT = 1024*1024
+    fun encode(w: LivingWorld): ByteArray {
+        val data = binary {
+            writeInt(1) // schema
+            writeInt(1) // engine
+            writeInt(1) // genesis
+            writeUTF(w.id)
+            writeLong(w.seed)
+            writeLong(w.created)
+            writeLong(w.saved)
+            writeUTF(w.name)
+            writeLong(w.tick)
+            writeDouble(w.speed)
+            writeDouble(w.gravity)
+            writeDouble(w.emitted)
+            writeDouble(w.work)
+            writeDouble(w.initialEnergy)
+            writeInt(w.nextBody)
+            writeBoolean(w.live)
+            writeInt(w.history.size)
+            w.history.forEach { writeUTF(it) }
+            writeInt(w.packets.size)
+            for (p in w.packets) {
+                writeInt(p.id)
+                writeDouble(p.x)
+                writeDouble(p.y)
+                writeDouble(p.vx)
+                writeDouble(p.vy)
+                writeDouble(p.mass)
+                writeDouble(p.heat)
+                writeUTF(p.species.name)
+                writeDouble(p.water)
+                writeInt(p.owner)
+                writeInt(p.streak)
+            }
+        }
+        return binary { writeLong(checksum(data)); write(data) }
+    }
+
+    fun decode(bytes: ByteArray, copy: Boolean = false): LivingWorld {
+        require(bytes.size in 20..LIMIT)
+        return DataInputStream(bytes.inputStream()).run {
+            require(readLong() == checksum(bytes.copyOfRange(8,bytes.size))) { "Ошибка CRC" }
+            if (readInt()!=1 || readInt()!=1 || readInt()!=1) throw UnknownFormat()
+            val id = readUTF().also { require(UUID.fromString(it).toString()==it) }
+            val w = LivingWorld(readLong(),ArrayList(),if (copy) UUID.randomUUID().toString() else id,readLong())
+            w.saved = readLong()
+            w.name = readUTF().also { require(it.length in 1..64) }
+            w.tick = readLong().also { require(it in 0..Long.MAX_VALUE/2) }
+            w.speed = readDouble().also { require(it in 0.0..4.0) }
+            w.gravity = readDouble().also { require(it in .1..3.0) }
+            w.emitted = readDouble().also { require(it.isFinite()) }
+            w.work = readDouble().also { require(it.isFinite()) }
+            w.initialEnergy = readDouble().also { require(it.isFinite()) }
+            w.nextBody = readInt().also { require(it in 1..1000000000) }
+            w.live = readBoolean()
+            repeat(readInt().also { require(it in 0..256) }) {
+                w.history.add(readUTF().also { require(it.length<=512) })
+            }
+            repeat(readInt().also { require(it in 1..4800) }) { index ->
+                val p = Packet(readInt(),readDouble(),readDouble(),readDouble(),readDouble(),
+                    readDouble(),readDouble(),MatterMaterial.valueOf(readUTF()),readDouble(),readInt(),readInt())
+                require(p.id==index+1 && p.mass in .0001..1.0 && p.heat in 0.0..p.mass*10)
+                require(p.x in -1e10..1e10 && p.y in -1e10..1e10 && p.vx in -10.0..10.0 && p.vy in -10.0..10.0)
+                require(p.water in 0.0..p.mass && p.owner in 0 until w.nextBody && p.streak in -5..5)
+                w.packets.add(p)
+            }
+            require(available()==0)
+            w
+        }
+    }
+}
+
+internal class WorldStore(private val dir: File) {
+    private val active = File(dir,"active")
+    private fun file(id: String): File {
+        require(UUID.fromString(id).toString()==id)
+        return File(dir,"$id.ax")
+    }
+    private fun atomic(target: File, data: ByteArray) {
+        val temp = File(dir,target.name+".tmp")
+        FileOutputStream(temp).use { it.write(data); it.fd.sync() }
+        check(temp.readBytes().contentEquals(data))
+        Files.move(temp.toPath(),target.toPath(),ATOMIC_MOVE,REPLACE_EXISTING)
+    }
+    fun open(): LivingWorld {
+        check(dir.isDirectory || dir.mkdirs())
+        if (!active.exists()) {
+            check(dir.listFiles()!!.none { it.extension=="ax" }) { "Нет указателя активного мира" }
+            return switch(null,genesis(java.security.SecureRandom().nextLong()))
+        }
+        return load(active.readText())
+    }
+    private fun read(f: File): LivingWorld {
+        require(f.length()<=Checkpoint.LIMIT)
+        return Checkpoint.decode(f.readBytes())
+    }
+    fun load(id: String): LivingWorld {
+        val f = file(id)
+        return try { read(f) } catch (e: UnknownFormat) {
+            throw e
+        } catch (_: Exception) {
+            read(File(dir,"$id.bak")).apply { record("Восстановлен резервный снимок") }
+        }.also { require(it.id==id) }
+    }
+    fun save(w: LivingWorld) {
+        val f = file(w.id)
+        val old = w.saved
+        try {
+            w.saved = System.currentTimeMillis()
+            val bytes = Checkpoint.encode(w)
+            Checkpoint.decode(bytes)
+            if (f.exists()) {
+                val valid = try { read(f).id==w.id } catch (e: UnknownFormat) {
+                    throw e
+                } catch (_: Exception) { false }
+                if (valid) atomic(File(dir,w.id+".bak"),f.readBytes())
+            }
+            atomic(f,bytes)
+        } catch (e: Exception) { w.saved = old; throw e }
+    }
+    fun switch(old: LivingWorld?, next: LivingWorld): LivingWorld {
+        if (old!=null) save(old)
+        save(next)
+        atomic(active,next.id.toByteArray())
+        return next
+    }
+    fun archives(): List<String> = dir.listFiles()!!.filter {
+        it.extension=="ax" && it.nameWithoutExtension!=active.readText()
+    }.sortedByDescending { it.lastModified() }.map { it.nameWithoutExtension }
+}

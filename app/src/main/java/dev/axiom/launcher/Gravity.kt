@@ -108,9 +108,11 @@ internal class Gravity(private val p: List<Packet>, private val theta: Double = 
 }
 
 internal class Dynamics(val w: LivingWorld) {
-    val gravity = Gravity(w.packets)
-    private val grid = Neighbors(w.packets)
-    private val medium = Continuum(w,grid)
+    var gravity = Gravity(w.packets)
+        private set
+    private var grid = Neighbors(w.packets)
+    private var medium = Continuum(w,grid)
+    private fun rebuild() { gravity=Gravity(w.packets);grid=Neighbors(w.packets);medium=Continuum(w,grid);gravity.evaluate(w.gravity);medium.measure() }
     init { gravity.evaluate(w.gravity); medium.measure() }
     fun step() {
         val observe=w.tick%30L==0L
@@ -129,6 +131,9 @@ internal class Dynamics(val w: LivingWorld) {
         w.quantum.step(DT.toFloat())
         w.tick++
         if (w.tick%15L==0L) grid.detect(w)
+        w.fuse()
+        val event=w.accretionCandidate() ?: w.collapseCandidate()
+        if(event!=null) { w.coalesce(event.first,event.second,gravity.potential);rebuild() }
         w.radiation.step(w)
         w.advanceLife()
     }

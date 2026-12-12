@@ -639,14 +639,16 @@ private fun PersistentWorldPage(world:CosmicWorld) {
     var confirm by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     SectionIntro("Живая вселенная","Фиксированный экран · открытые границы · один мир до ручного перезапуска.")
-    Metric("Возраст мира",number(world.elapsed.toDouble(),1)+" с")
-    Metric("Вещество в кадре",number(world.telemetry.mass,3))
-    Metric("Улетевшая масса",number(world.escapedMass,3))
-    Metric("Тепло улетевшего вещества",number(world.escapedHeat,5))
-    if(!busy) {
-        Action("Сохранить мир") {busy=true;scope.launch {try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){world.saveWorld()}}finally{busy=false}}}
-        Action("Новая вселенная") {confirm=true}
+    // Primary actions above fold, not below four tall telemetry cards.
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(enabled=!busy,onClick={busy=true;scope.launch {try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){world.saveWorld()}}finally{busy=false}}},modifier=Modifier.weight(1f).semantics{contentDescription="Сохранить мир"}) {Text("Сохранить мир",fontSize=12.sp)}
+        OutlinedButton(enabled=!busy,onClick={confirm=true},modifier=Modifier.weight(1f).semantics{contentDescription="Новая вселенная"}) {Text("Новая вселенная",fontSize=12.sp)}
     }
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        Metric("Возраст мира",number(world.elapsed.toDouble(),1)+" с",Modifier.weight(1f))
+        Metric("Масса в кадре",number(world.telemetry.mass,3),Modifier.weight(1f))
+    }
+    Text("Улетевшая масса: "+number(world.escapedMass,3)+" · тепло: "+number(world.escapedHeat,5),color=AX_GRAY,fontSize=12.sp)
     if(confirm) androidx.compose.material3.AlertDialog(onDismissRequest={confirm=false},
         title={Text("Новая вселенная")},text={Text("Текущий мир сохранится в архиве. Новый мир будет создан из нового начального распределения материи.")},
         confirmButton={TextButton(onClick={confirm=false;busy=true;scope.launch{try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){world.reset()}}finally{busy=false}}}){Text("Создать")}},

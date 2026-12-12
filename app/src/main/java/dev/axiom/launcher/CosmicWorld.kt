@@ -125,6 +125,7 @@ internal class CosmicWorld(
     private val stellarFuel=HashMap<Int,Double>()
     private var viewportReady=false
     private var nextCausalCheck=1f
+    private var canSave=true
     var preset by mutableStateOf(initialPreset)
         private set
     // The old cosmetic/bonded matter field remains for older API compatibility.
@@ -404,8 +405,8 @@ internal class CosmicWorld(
     @Synchronized
     fun configureCivilization(config:CivilizationConfig) {
         civilizationConfig=config.copy(pace=if(config.pace.isFinite())config.pace.coerceIn(.5f,3f) else 1f)
-        if(config.mode==LifeMode.OFF){ecosystem.clear();shipFrames=ShipRenderPair()}
-        else if(config.mode==LifeMode.SEEDED && civilization.colonies.isEmpty())ecosystem.seedFavorable(bodies,radiationDose)
+        if(config.mode==LifeMode.OFF && !continuous){ecosystem.clear();shipFrames=ShipRenderPair()}
+        else if(!continuous && config.mode==LifeMode.SEEDED && civilization.colonies.isEmpty())ecosystem.seedFavorable(bodies,radiationDose)
         civilization=ecosystem.reading
     }
     @Synchronized
@@ -596,7 +597,7 @@ internal class CosmicWorld(
             try {
                 val saved=store!!.open()
                 if(saved!=null)restoreWorld(saved) else saveWorld()
-            } catch(e:Exception) {saveMessage="Не удалось открыть сохранение: ${e.message}"}
+            } catch(e:Exception) {canSave=false;saveMessage="Не удалось открыть сохранение: ${e.message}. Старый файл не изменён."}
             archiveIds=store!!.archiveIds().filter {it!=worldId}
         }
     }
@@ -1347,7 +1348,8 @@ internal class CosmicWorld(
 
     @Synchronized
     fun reset() {
-        if(continuous && !saveWorld())return
+        if(continuous && canSave && !saveWorld())return
+        if(continuous)canSave=true
         if(continuous){worldId=java.util.UUID.randomUUID().toString();worldSeed=java.security.SecureRandom().nextLong();escapedMass=0.0;escapedHeat=0.0;stellarFuel.clear();nextCausalCheck=1f;idSequence=50;eventSerial=0}
         resetSystems()
         sceneRevision++
@@ -1424,7 +1426,7 @@ internal class CosmicWorld(
         }
     }
 
-    private fun causalEvolution(h:Float) {
+    private fun causalEvolution() {
         if(elapsed<nextCausalCheck)return
         val dt=(elapsed-nextCausalCheck+1f).coerceIn(.1f,2f);nextCausalCheck=elapsed+1f
         val latest=sand.summarizeBodies(bodies)
@@ -1452,6 +1454,7 @@ internal class CosmicWorld(
     }
     @Synchronized fun saveWorld():Boolean {
         val disk=store ?: return true
+        if(!canSave)return false
         return try {
             disk.save(ObservatorySnapshot(worldId,worldSeed,elapsed,timeScale,idSequence,eventSerial,sand.snapshot(),bodies,ecosystem.snapshot(),quantum.snapshot(),episode,radiationDose.toMap(),doseSerial,exposedBodies.toSet(),eventHistory,escapedMass,escapedHeat,gravity,learner.snapshot(),stellarFuel.toMap()))
             archiveIds=disk.archiveIds().filter {it!=worldId};saveMessage="Мир сохранён";true
@@ -1469,7 +1472,7 @@ internal class CosmicWorld(
     @Synchronized fun restoreArchive(id:String) {
         val disk=store ?: return
         if(id==worldId)return
-        try {val snapshot=disk.load(id);if(!saveWorld())return;restoreWorld(snapshot);saveWorld()} catch(e:Exception){saveMessage="Ошибка архива: ${e.message}"}
+        try {val snapshot=disk.load(id);if(canSave && !saveWorld())return;restoreWorld(snapshot);canSave=true;saveWorld()} catch(e:Exception){saveMessage="Ошибка архива: ${e.message}"}
     }
     private fun advance(h: Float) {
         elapsed += h
@@ -1539,7 +1542,7 @@ internal class CosmicWorld(
             lastFlashAt = elapsed
         }
         advanceSystems(h)
-        if(continuous)causalEvolution(h)
+        if(continuous)causalEvolution()
         physicsFrameNumber++
         // Grain positions are published EVERY physics frame, but 4500-grain
         // clouds do not need to rebuild the body's Compose State, object

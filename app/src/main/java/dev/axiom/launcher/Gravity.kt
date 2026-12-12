@@ -129,6 +129,7 @@ internal class Dynamics(val w: LivingWorld) {
         w.quantum.step(DT.toFloat())
         w.tick++
         if (w.tick%15L==0L) grid.detect(w)
+        w.radiation.step(w)
         w.advanceLife()
     }
 }

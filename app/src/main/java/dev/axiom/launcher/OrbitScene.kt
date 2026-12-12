@@ -427,6 +427,12 @@ internal fun CosmicEnvironment(
             }
         }
         if (!searching) {
+            for(probe in world.discoveries.probes) {
+                val point=Offset(viewport.x(probe.x),viewport.y(probe.y));val target=renderedBodies.firstOrNull{it.id==probe.target}
+                val color=if(lightPalette)Color(0xff376e7a) else Color(0xff89dded)
+                drawCircle(color.copy(alpha=.85f*dim),2.dp.toPx(),point)
+                if(world.showTrails && target!=null)drawLine(color.copy(alpha=.2f*dim),point,Offset(viewport.x(target.x),viewport.y(target.y)),.7.dp.toPx())
+            }
             for(front in world.thermalFronts) {
                 val center=Offset(viewport.x(front.x),viewport.y(front.y))
                 val alpha=(.40f*(1-front.radius/1.8f)*dim).coerceIn(0f,.40f)

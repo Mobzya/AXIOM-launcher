@@ -113,6 +113,8 @@ internal class Dynamics(val w: LivingWorld) {
     private val medium = Continuum(w,grid)
     init { gravity.evaluate(w.gravity); medium.measure() }
     fun step() {
+        val observe=w.tick%30L==0L
+        val before=if(observe) w.civilizationBodies() else emptyList()
         for (p in w.packets) {
             p.vx += DT*.5*p.ax
             p.vy += DT*.5*p.ay
@@ -123,6 +125,8 @@ internal class Dynamics(val w: LivingWorld) {
             p.vx += DT*.5*p.ax
             p.vy += DT*.5*p.ay
         }
+        if(observe && before.isNotEmpty()) w.gravityLearner.observe(before,w.civilizationBodies(),DT.toFloat())
+        w.quantum.step(DT.toFloat())
         w.tick++
         if (w.tick%15L==0L) grid.detect(w)
         w.advanceLife()

@@ -623,7 +623,7 @@ internal class AstronomicalUniverse {
     }
 
     private fun phaseChange(p: SandGrain) {
-        if(p.mixture!=null)return // mixed-phase EOS is not yet resolved
+        if(p.mixture!=null){if(advancedMatter && MixtureChemistry.equilibrate(p,::thermalPotential))phaseTransitions++;return}
         val t = p.heat / (p.mass * .000001)
         val new = when (p.material) {
             MatterMaterial.ICE -> if (t >= 290) MatterMaterial.WATER else null

@@ -86,7 +86,7 @@ internal data class GrainRenderPair(
     val bodyCurrent:List<CelestialBody> = emptyList(),
     // Null denotes identical packet order. A negative index marks a new packet.
     val previousOffsets: IntArray? = null,
-    val temperatures:FloatArray=FloatArray(0)
+    val temperatures:FloatArray=FloatArray(0),val previousTemperatures:FloatArray=FloatArray(0)
 ) {
     val previousBodiesById = bodyPrevious.associateBy { it.id }
 
@@ -168,7 +168,7 @@ internal class CosmicWorld(
         grainFrames = GrainRenderPair(
             if (smooth) old else next,
             next, now, interval,
-            if (smooth) frame.bodyCurrent else emptyList(), sand.summarizeBodies(bodies), previousOffsets,sand.temperatures()
+            if (smooth) frame.bodyCurrent else emptyList(), sand.summarizeBodies(bodies), previousOffsets,sand.temperatures(),if(smooth)frame.temperatures else FloatArray(0)
         )
     }
     var matterMode by mutableStateOf(initialMatterMode)
@@ -509,7 +509,7 @@ internal class CosmicWorld(
                 if(learningEnabled && learning.samples>=24)learning.gravity.toFloat().coerceIn(.25f,2.2f) else 1f,
                 radiationDose,civilizationConfig,learningEnabled,
                 if(wallsEnabled || continuous)viewport.screenBounds() else SpaceBounds(-2f,-2f,3f,3f),
-                if((wallsEnabled || continuous) && clockWallsEnabled)clockObstacle else null,bounce=wallsEnabled)
+                if((wallsEnabled || continuous) && clockWallsEnabled)clockObstacle else null,bounce=wallsEnabled,openBoundary=continuous)
             for(bomb in detonations)sand.disruptBody(bomb.bodyId,bomb.energy)
             if(detonations.isNotEmpty())bodies=sand.summarizeBodies(bodies)
             civilization=ecosystem.reading

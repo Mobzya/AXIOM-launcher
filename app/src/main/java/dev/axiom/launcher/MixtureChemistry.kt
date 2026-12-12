@@ -42,7 +42,7 @@ internal object MixtureChemistry {
     }
     fun combine(group:List<SandGrain>):DoubleArray {
         val result=DoubleArray(size);var mass=0.0
-        for(p in group){val m=p.mass.toDouble();mass+=m;val c=fractions(p);for(i in c.indices)result[i]+=m*c[i]}
+        for(p in group){val m=p.mass.toDouble();mass+=m;val c=p.mixture;if(c==null)result[slot(p.material)]+=m else for(i in c.indices)result[i]+=m*c[i]}
         if(mass>0)for(i in result.indices)result[i]/=mass
         return result
     }
@@ -61,6 +61,8 @@ internal object MixtureChemistry {
         if((a.material==MatterMaterial.CARBON && a.mixture!=null) || (b.material==MatterMaterial.CARBON && b.mixture!=null))return false
         val t=.5*(a.heat/a.mass+b.heat/b.mass)/.000001
         if(t<470)return false
+        // Avoid allocating full concentration arrays for inert contacts.
+        if(a.mixture==null && b.mixture==null && a.material!=MatterMaterial.OXYGEN && b.material!=MatterMaterial.OXYGEN && a.material!=MatterMaterial.AMMONIA && b.material!=MatterMaterial.AMMONIA)return false
         val ca=fractions(a);val cb=fractions(b)
         val total=a.mass.toDouble()+b.mass
         val m=DoubleArray(size){a.mass*ca[it]+b.mass*cb[it]}

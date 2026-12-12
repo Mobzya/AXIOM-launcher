@@ -169,8 +169,13 @@ internal fun CosmicEnvironment(world: UniverseSession,cam: Camera,search: Boolea
             }
         }
         if(b.lifeEnabled) {
-            for(c in life.colonies) world.stats.objects.firstOrNull { it.id==c.bodyId }?.let { obj ->
-                drawCircle(ink.copy(alpha=.65f*dim),radius=(obj.radius*scale+4).toFloat().coerceIn(5f,120f),center=screen(obj.x,obj.y),style=androidx.compose.ui.graphics.drawscope.Stroke(1.2f))
+            for(c in life.colonies) b.lifeCenters[c.bodyId]?.let { point ->
+                val obj=world.stats.objects.firstOrNull { it.id==c.bodyId }
+                val radius=((obj?.radius ?: .008)*scale+4).toFloat().coerceIn(5f,120f)
+                val center=screen(point.first,point.second)
+                drawCircle(ink.copy(alpha=.65f*dim),radius=radius,center=center,style=androidx.compose.ui.graphics.drawscope.Stroke(1.2f))
+                val lights=(ln(c.population.coerceAtLeast(1.0))/1.3).toInt().coerceIn(3,12)
+                repeat(lights) { k -> val angle=k*2.39996;drawCircle(ink.copy(alpha=.8f*dim),1.2f,center+Offset(cos(angle).toFloat(),sin(angle).toFloat())*radius) }
             }
             for(ship in life.ships) {
                 val old=if(a.world==b.world) a.life.ships.firstOrNull { it.id==ship.id } else null
@@ -178,8 +183,14 @@ internal fun CosmicEnvironment(world: UniverseSession,cam: Camera,search: Boolea
                 val sx=if(old!=null) old.x+(ship.x-old.x)*blend else ship.x
                 val sy=if(old!=null) old.y+(ship.y-old.y)*blend else ship.y
                 val pos=screen(sx,sy)
+                if(b.lifeRoutes && !search) b.lifeCenters[ship.target]?.let { target -> drawLine(ink.copy(alpha=.20f*dim),pos,screen(target.first,target.second),.8f) }
                 drawCircle(ink.copy(alpha=.95f*dim),radius=2.7f,center=pos)
                 drawLine(ink.copy(alpha=.45f*dim),pos,screen(sx-ship.vx*.12f,sy-ship.vy*.12f),1.2f)
+            }
+            for(flash in life.flashes) {
+                val fade=(1f-flash.age/2f).coerceIn(0f,1f)*dim
+                val color=if(flash.success) androidx.compose.ui.graphics.Color(0xffdbad69) else ink
+                drawCircle(color.copy(alpha=fade*.6f),4f+flash.age*10f,screen(flash.x,flash.y),style=androidx.compose.ui.graphics.drawscope.Stroke(1.1f))
             }
         }
         }

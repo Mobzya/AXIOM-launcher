@@ -26,7 +26,7 @@ internal object MixtureChemistry {
     fun hydrogenFraction(p:SandGrain):Double = p.mixture?.let{it[H]+it[slot(MatterMaterial.PLASMA)]}
         ?: if(p.material==MatterMaterial.HYDROGEN || p.material==MatterMaterial.PLASMA)1.0 else 0.0
     private fun label(i:Int):MatterMaterial=when(i){
-        H->MatterMaterial.HYDROGEN;O->MatterMaterial.OXYGEN;WATER,CO2->MatterMaterial.STEAM
+        H->MatterMaterial.HYDROGEN;O->MatterMaterial.OXYGEN;WATER->MatterMaterial.WATER;CO2->MatterMaterial.STEAM
         N2->MatterMaterial.AMMONIA;FE_OXIDE,NI_OXIDE->MatterMaterial.OXIDE;SO2->MatterMaterial.STEAM
         else->MatterMaterial.entries[i-RAW]
     }
@@ -45,6 +45,30 @@ internal object MixtureChemistry {
         for(p in group){val m=p.mass.toDouble();mass+=m;val c=p.mixture;if(c==null)result[slot(p.material)]+=m else for(i in c.indices)result[i]+=m*c[i]}
         if(mass>0)for(i in result.indices)result[i]/=mass
         return result
+    }
+    /** Reversible partial phase transitions keep chemical species mass and pay latent heat. */
+    fun equilibrate(p:SandGrain,energy:(MatterMaterial)->Double):Boolean {
+        val c=p.mixture ?: return false
+        if(p.material==MatterMaterial.CARBON)return false // compact cores retain accounting composition
+        val t=p.heat/(p.mass*.000001)
+        val ice=slot(MatterMaterial.ICE);val steam=slot(MatterMaterial.STEAM);val plasma=slot(MatterMaterial.PLASMA)
+        val pair=when {
+            t>420 && c[WATER]>1e-8 -> WATER to steam
+            t<295 && c[steam]>1e-8 -> steam to WATER
+            t>=290 && c[ice]>1e-8 -> ice to WATER
+            t<260 && c[WATER]>1e-8 -> WATER to ice
+            t>4000 && c[H]>1e-8 -> H to plasma
+            t<2500 && c[plasma]>1e-8 -> plasma to H
+            else -> return false
+        }
+        val delta=potential(pair.second,energy)-potential(pair.first,energy)
+        var moved=c[pair.first]*.2
+        if(delta>0)moved=min(moved,p.heat/(p.mass*delta)*.5)
+        if(moved<1e-10)return false
+        c[pair.first]-=moved;c[pair.second]+=moved
+        p.heat=(p.heat-p.mass*moved*delta).coerceAtLeast(0.0)
+        p.material=label(c.indices.maxByOrNull{c[it]} ?: H)
+        return true
     }
     private data class Reaction(val a:Int,val b:Int,val ra:Double,val rb:Double,val out:Int,val amount:Double,
         val second:Int=-1,val secondAmount:Double=0.0,val threshold:Double)

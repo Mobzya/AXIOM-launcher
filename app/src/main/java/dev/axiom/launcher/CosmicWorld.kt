@@ -231,6 +231,7 @@ internal class CosmicWorld(
     private var lastFlashAt = -1f
     private var lastShockAt = -10f
     private val shockPairs=HashMap<Pair<Int,Int>,Float>()
+    private val impactSeen=HashMap<Pair<Int,Int>,Float>()
     private var lastBurstAt = -100f
     private val tunneled = mutableSetOf<Int>()
     private var nextMathAt = 13f
@@ -464,7 +465,7 @@ internal class CosmicWorld(
         return true
     }
     private fun resetSystems() {
-        lastShockAt=-10f;shockPairs.clear()
+        lastShockAt=-10f;shockPairs.clear();impactSeen.clear()
         surfaceReadings = emptyMap()
         ecosystem.clear();civilization=CivilizationReading();shipFrames=ShipRenderPair();lifeTimer=0f
         quantum.restore(QuantumExperiment().snapshot());quantumReading=quantum.reading
@@ -1503,7 +1504,7 @@ internal class CosmicWorld(
             val hydrogen=group.sumOf{it.mass*MixtureChemistry.hydrogenFraction(it)}
             // Hot steam/oxidized material is not a fusion-powered star.
             // Require a resolved, hydrogen-rich body before starting a fuel reservoir.
-            val established=stellarFuel[body.id]?.let{it>0}==true || body.stellarClass==StellarClass.STAR
+            val established=stellarFuel[body.id]?.let{it>0}==true
             val stellar=group.size>=16 && body.mass>=2f && gas>.55 && body.temperature>(if(established)2000 else 3000) && hydrogen/body.mass>(if(established).10 else .35)
             val type=when {stellar -> StellarClass.STAR;gas>.60 -> StellarClass.CLOUD;else->StellarClass.PLANET}
             if(type==StellarClass.STAR) {
@@ -1643,10 +1644,13 @@ internal class CosmicWorld(
         }
         if(continuous && thermalFronts.isNotEmpty() && physicsFrameNumber%6L==0L) thermalFronts=thermalFronts.mapNotNull{sand.advanceThermalFront(it,h*6)}
         val impact = sand.lastImpact
-        if (impact != null && elapsed - lastFlashAt >= (if(continuous).65f else .18f)) {
+        val pair=sand.lastImpactBodies
+        val priorContact=if(continuous && pair!=null)impactSeen.put(pair,elapsed) else null
+        val newImpact=priorContact==null || elapsed-priorContact>1.2f
+        if(physicsFrameNumber%120L==0L)impactSeen.entries.removeAll{elapsed-it.value>20f}
+        if (impact != null && (!continuous || newImpact) && elapsed - lastFlashAt >= (if(continuous).65f else .18f)) {
             collisionFlashes = (collisionFlashes + impact).takeLast(if(continuous)2 else 4)
             lastFlashAt = elapsed
-            val pair=sand.lastImpactBodies
             shockPairs.entries.removeAll{elapsed-it.value>20f}
             if(continuous && pair!=null && sand.lastImpactEnergy>=.000025 && elapsed-lastShockAt>=3f && elapsed-(shockPairs[pair] ?: -20f)>=8f && thermalFronts.size<2) {
                 sand.emitThermalFront(impact.x,impact.y,sand.lastImpactEnergy*.20)?.let {

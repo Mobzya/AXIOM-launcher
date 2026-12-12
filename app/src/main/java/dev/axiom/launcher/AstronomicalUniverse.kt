@@ -35,6 +35,8 @@ internal class AstronomicalUniverse {
         private set
 
     var continuumPhysics=false
+    var advancedMatter=false
+    private val fluidDynamics=FluidDynamics()
     private val debrisGravity=DebrisGravity()
     private val boundGravity=BoundGravity()
     private var currentGravity=1f
@@ -139,7 +141,8 @@ internal class AstronomicalUniverse {
         val exposureSerial:Int = -1,
         val exposedIds:IntArray = IntArray(0),
         val externalFrontEnergy: Double = 0.0,
-        val nextId: Int = 0
+        val nextId: Int = 0,
+        val mixtures:Map<Int,DoubleArray> = emptyMap()
     )
 
     fun snapshot(): Snapshot {
@@ -158,7 +161,7 @@ internal class AstronomicalUniverse {
         }
         return Snapshot(v, h, m, tick, pulseKey, centralRadius.toMap(),
             reactions,phaseTransitions,radiatedHeat,externalRadiationEnergy,exposureSerial,exposedGrains.toIntArray(),
-            externalFrontEnergy,nextId)
+            externalFrontEnergy,nextId,grains.mapNotNull{p->p.mixture?.let{p.id to it.copyOf()}}.toMap())
     }
 
     fun restore(frame: Snapshot) {
@@ -172,7 +175,7 @@ internal class AstronomicalUniverse {
                 frame.values[a + 2], frame.values[a + 3],
                 frame.values[a + 4], frame.heat[i],
                 MatterMaterial.entries[frame.metadata[b + 2]],
-                frame.metadata[b + 1])
+                frame.metadata[b + 1],frame.mixtures[frame.metadata[b]]?.copyOf())
             grains.add(p)
         }
         nextId = max(frame.nextId,(grains.maxOfOrNull { it.id } ?: 0) + 1)
@@ -512,6 +515,7 @@ internal class AstronomicalUniverse {
 
     internal fun reactPair(a: SandGrain, b: SandGrain): Boolean {
         val t = .5 * (a.heat/a.mass + b.heat/b.mass) / .000001
+        if(advancedMatter){val changed=MixtureChemistry.react(a,b,::thermalPotential);if(changed)reactions++;return changed}
         if(continuumPhysics) {
             // Only a whole-packet reaction with the correct elemental ratio
             // is representable without a species mixture. Do not fake chemistry.
@@ -558,6 +562,7 @@ internal class AstronomicalUniverse {
     }
 
     private fun phaseChange(p: SandGrain) {
+        if(p.mixture!=null)return // mixed-phase EOS is not yet resolved
         val t = p.heat / (p.mass * .000001)
         val new = when (p.material) {
             MatterMaterial.ICE -> if (t >= 290) MatterMaterial.WATER else null
@@ -1167,7 +1172,7 @@ internal class AstronomicalUniverse {
                         if (!close && fraction == 1.0) continue
                         contactVisits++
                         val loose = p.owner < 0 && q.owner < 0
-                        if(continuumPhysics && close && r2<.006*.006)gasPressure(p,q,h)
+                        if(continuumPhysics && !advancedMatter && close && r2<.006*.006)gasPressure(p,q,h)
                         if (r2 >= radius2 && fraction == 1.0 && !loose) continue
                         val r = sqrt(max(r2.toDouble(), 1e-16))
                         if (loose && fraction == 1.0 && r > 1e-7 && r < .006 &&
@@ -1302,6 +1307,7 @@ internal class AstronomicalUniverse {
         val h = min(dt, .034f).toDouble() /
             (if (grains.size < 1000) 2 else 1)
         val substeps = if (grains.size < 1000) 2 else 1
+        if(advancedMatter)fluidDynamics.step(grains,min(dt,.034f).toDouble())
         var gm = .0; var cm = .0
         for (part in 0 until substeps) {
             // The second substep starts from the centres already rebuilt
@@ -1391,7 +1397,7 @@ internal class AstronomicalUniverse {
             mass += m; px += m*p.vx; py += m*p.vy
             kinetic += .5*m*(p.vx*p.vx+p.vy*p.vy)
             internal += p.heat
-            chemical += m*thermalPotential(p.material)
+            chemical += MixtureChemistry.chemical(p) ?: m*thermalPotential(p.material)
         }
         return GrainTotals(mass,px,py,kinetic,internal,chemical)
     }

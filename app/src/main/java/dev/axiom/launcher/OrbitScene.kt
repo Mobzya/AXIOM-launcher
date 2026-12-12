@@ -158,6 +158,16 @@ internal fun CosmicEnvironment(world: UniverseSession,cam: Camera,search: Boolea
         val scale=size.minDimension*cam.zoom
         fun screen(x:Float,y:Float)=Offset(size.width*.5f+(x-cam.center.x)*scale,size.height*.5f+(y-cam.center.y)*scale)
         val ink=if(light) androidx.compose.ui.graphics.Color(0xff41665c) else androidx.compose.ui.graphics.Color(0xffa4e7cd)
+        if (!search && cam.field==0) for(pulse in b.radiation) {
+            val center=screen(pulse.x.toFloat(),pulse.y.toFloat())
+            val radius=(pulse.radius*scale).toFloat()
+            val alpha=(.3*(1-pulse.age/8)).toFloat().coerceIn(0f,.3f)*dim
+            val color=if(light) androidx.compose.ui.graphics.Color(0xffb47738) else androidx.compose.ui.graphics.Color(0xffffc986)
+            if(radius>1f && radius<max(size.width,size.height)*4) {
+                drawCircle(color.copy(alpha=alpha*.35f),radius,center,style=androidx.compose.ui.graphics.drawscope.Stroke(5f))
+                drawCircle(color.copy(alpha=alpha),radius,center,style=androidx.compose.ui.graphics.drawscope.Stroke(1.2f))
+            }
+        }
         if(b.lifeEnabled) {
             for(c in life.colonies) world.stats.objects.firstOrNull { it.id==c.bodyId }?.let { obj ->
                 drawCircle(ink.copy(alpha=.65f*dim),radius=(obj.radius*scale+4).toFloat().coerceIn(5f,120f),center=screen(obj.x,obj.y),style=androidx.compose.ui.graphics.drawscope.Stroke(1.2f))

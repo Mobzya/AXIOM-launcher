@@ -429,6 +429,16 @@ private fun ObservationPage(world:CosmicWorld,onLab:(LabKind)->Unit,onPersist:()
             } else Text("m = ${number(body.mass.toDouble())} · T ≈ ${number(body.temperature.toDouble(),0)} K",
                 color=AX_WHITE,fontSize=13.sp)
             if(world.continuous) {
+                world.surfaceReadings[body.id]?.let { surface ->
+                    if (surface.connectedMass > 0) {
+                        Text("Связная поверхность · ${number(surface.connectedMass, 3)} m · r ≈ ${number(surface.radius, 3)}",
+                            color=AX_LILAC,fontSize=11.sp)
+                    }
+                    if (surface.detachedMass > 0 || surface.gasMass > 0) {
+                        Text("Вне поверхности · ${number(surface.detachedMass, 3)} m · газ · ${number(surface.gasMass, 3)} m",
+                            color=AX_GRAY,fontSize=11.sp)
+                    }
+                }
                 for((species,share) in world.bodyComposition[body.id].orEmpty())Text("$species · ${number(share*100,1)}%",color=AX_GRAY,fontSize=11.sp)
             }
             if(primary!=null) {

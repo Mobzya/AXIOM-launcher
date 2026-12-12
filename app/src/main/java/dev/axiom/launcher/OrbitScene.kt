@@ -435,16 +435,22 @@ internal fun CosmicEnvironment(
                 if (count == 0) continue
                 val paint = nativePaints[k]
                 val gas=materials[k/heatLevels].gas;val heat=k%heatLevels
-                val packetSize=(radiusSums[k]/(count/2)).coerceIn(.65f,1.55f)
-                val base=(if(gas) 1.6f else 2.15f)*density*packetSize
+                val radius = radiusSums[k] / (count / 2)
+                val base = if (world.continuous) {
+                    // Show the projected packet footprint with a subpixel
+                    // floor when the smallest grains would be invisible.
+                    val diameter = 2f * radius * unit
+                    if (gas) diameter.coerceIn(1.25f, 4f * density)
+                    else diameter.coerceIn(1f, 3f * density)
+                } else (if (gas) 1.6f else 2.15f) * density * radius.coerceIn(.65f, 1.55f)
                 if(!interacting && !reducedPower && visualTier==0 && heat>=2 && frame.size<=7200) {
                     paint.strokeWidth=base*(if(heat>=3)3f else 2.2f)
                     paint.alpha=(dim*(12+heat*3)).toInt().coerceIn(0,255)
                     native.drawPoints(packedPoints,offsets[k],count,paint)
                 }
                 paint.strokeWidth=base
-                paint.alpha = ((if (gas) .75f else .94f) *
-                    dim * 255f).toInt().coerceIn(0,255)
+                val opacity = if (gas) (if (world.continuous) .60f else .75f) else .94f
+                paint.alpha = (opacity * dim * 255f).toInt().coerceIn(0,255)
                 native.drawPoints(packedPoints, offsets[k], count, paint)
             }
         }

@@ -80,6 +80,9 @@ internal class AstronomicalUniverse {
     var lastImpact: ContactFlash? = null
         private set
     private var impactEnergy = 0.0
+    val lastImpactEnergy:Double get()=impactEnergy
+    private var impactBodies:Pair<Int,Int>?=null
+    val lastImpactBodies:Pair<Int,Int>? get()=impactBodies
     private var impactX = 0f
     private var impactY = 0f
     private val centralRadius = HashMap<Int, Double>()
@@ -226,12 +229,12 @@ internal class AstronomicalUniverse {
     }
 
     /** An outgoing heat pulse withdraws energy from nearby real matter. */
-    fun emitThermalFront(x:Float,y:Float):ThermalFront? {
+    fun emitThermalFront(x:Float,y:Float,budget:Double=Double.POSITIVE_INFINITY):ThermalFront? {
         var energy=0.0
         for(p in grains) {
             val dx=p.x-x;val dy=p.y-y
             if(dx*dx+dy*dy>.022f*.022f)continue
-            val q=p.heat*.035;p.heat-=q;energy+=q
+            val q=min(p.heat*.035,(budget-energy).coerceAtLeast(0.0));p.heat-=q;energy+=q
         }
         if(energy<=1e-12){radiatedHeat+=energy;return null}
         return ThermalFront(x,y,0f,energy)
@@ -978,6 +981,7 @@ internal class AstronomicalUniverse {
     fun formRemnant(body:CelestialBody):CelestialBody? {
         val group=grains.filter {it.owner==body.id}
         if(group.isEmpty())return null
+        if(continuumPhysics && (body.stellarClass!=StellarClass.STAR || body.nature!=CelestialNature.ORDINARY || group.size<16 || body.mass<2f))return null
         val heat=group.sumOf{it.heat}
         if(group.size>1 && disruptBody(body.id,heat*.20))group.forEach{it.heat*=.80}
         val ordered=group.sortedBy{val dx=it.x-body.x;val dy=it.y-body.y;dx*dx+dy*dy}
@@ -1394,10 +1398,15 @@ internal class AstronomicalUniverse {
                                 q.x += (impulse*invB*nx*remainder).toFloat()
                                 q.y += (impulse*invB*ny*remainder).toFloat()
                             }
-                            if (p.owner != q.owner && -closing > .045 && converted > impactEnergy) {
+                            // Ordinary internal contacts, loose dust and newly
+                            // captured packets are not independent body impacts.
+                            val a=grainCenters[i];val b=grainCenters[other]
+                            val distinctBodies=a!=null && b!=null && a!==b && a.count>=8 && b.count>=8
+                            if (p.owner != q.owner && -closing > (if(continuumPhysics).075 else .045) && converted > impactEnergy && (!continuumPhysics || distinctBodies)) {
                                 impactEnergy = converted
                                 impactX = (p.x + q.x) * .5f
                                 impactY = (p.y + q.y) * .5f
+                                impactBodies=min(p.owner,q.owner) to max(p.owner,q.owner)
                             }
                         }
                         interruptedPath[i] = true
@@ -1511,6 +1520,7 @@ internal class AstronomicalUniverse {
         currentGravity=gravity
         lastImpact = null
         impactEnergy = 0.0
+        impactBodies=null
         activeEpisode = episode
         releaseEventHeat(episode)
         releaseExternalRadiation(episode)
@@ -1583,7 +1593,7 @@ internal class AstronomicalUniverse {
             dissipate(h * .5)
         }
         lastGravityMs = gm; lastContactMs = cm
-        if (impactEnergy > .0000015)
+        if (impactEnergy > (if(continuumPhysics).000008 else .0000015))
             lastImpact = ContactFlash(impactX, impactY, (sqrt(impactEnergy) * 120).toFloat().coerceIn(.22f, 1f))
         tick++
         if (tick % 8 == 0) for (p in grains) phaseChange(p)

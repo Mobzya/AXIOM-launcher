@@ -89,9 +89,9 @@ internal data class ClockObstacle(val field:GlyphDistanceField,val left:Float,
         val radius=max(radius,minParticleRadius)
         if(!nearby(x,y,radius))return null
         var px=x;var py=y;var nx=0f;var ny=0f;var touched=false
-        repeat(5) {
+        for(attempt in 0 until 5) {
             val d=distance(px,py)
-            if(d>=radius)return@repeat
+            if(d>=radius)break
             val e=pixelUnit*.8f
             var gx=distance(px+e,py)-distance(px-e,py)
             var gy=distance(px,py+e)-distance(px,py-e)

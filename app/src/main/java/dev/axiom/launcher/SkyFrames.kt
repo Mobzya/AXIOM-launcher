@@ -3,6 +3,7 @@ package dev.axiom.launcher
 import kotlin.math.*
 
 internal const val STRIDE = 11
+internal data class CompactVisual(val id:Int,val x:Float,val y:Float,val radius:Float,val nature:CelestialNature)
 internal class SkyFrame {
     var values = FloatArray(0)
     var count = 0
@@ -10,6 +11,8 @@ internal class SkyFrame {
     var tick = 0L
     var world = ""
     var readers = 0
+    var compact = emptyList<CompactVisual>()
+    var compactIds = emptySet<Int>()
     var radiation = emptyList<RadiationPulse>()
     var life = CivilizationReading()
     var lifeEnabled = true
@@ -20,6 +23,8 @@ internal class SkyFrame {
         stamp = now
         tick = w.tick
         world = w.id
+        compact=w.packets.mapNotNull { p -> p.compact?.let { CompactVisual(p.id,p.x.toFloat(),p.y.toFloat(),p.radius.toFloat(),it) } }
+        compactIds=compact.mapTo(HashSet<Int>()) { it.id }
         radiation = w.radiation.pulses.toList()
         life = w.civilization.reading
         lifeEnabled = w.lifeEnabled

@@ -15,7 +15,7 @@ internal object Checkpoint {
     const val LIMIT = 1024*1024
     fun encode(w: LivingWorld): ByteArray {
         val data = binary {
-            writeInt(5) // schema
+            writeInt(6) // schema
             writeInt(1) // engine
             writeInt(1) // genesis
             writeUTF(w.id)
@@ -46,6 +46,8 @@ internal object Checkpoint {
                 writeDouble(p.water)
                 writeInt(p.owner)
                 writeInt(p.streak)
+                writeDouble(p.fused);writeUTF(p.compact?.name ?: "");writeDouble(p.intrinsicSpin);writeDouble(p.binding)
+                writeBoolean(p.mixture!=null);p.mixture?.forEach { writeDouble(it) }
             }
             LifeCheckpoint.write(this,w)
             val g=w.gravityLearner.snapshot()
@@ -60,6 +62,8 @@ internal object Checkpoint {
             writeInt(radiation.doses.size)
             for((id,dose) in radiation.doses.toSortedMap()) { writeInt(id);writeFloat(dose) }
             writeBoolean(w.lifeConfig.colonization);writeBoolean(w.lifeConfig.defense);writeBoolean(w.lifeConfig.routes);writeFloat(w.lifeConfig.pace);writeBoolean(w.lifeLearning)
+            writeInt(w.nextPacket);writeInt(w.compactStreak.size)
+            for((id,streak) in w.compactStreak.toSortedMap()) { writeInt(id);writeInt(streak) }
         }
         return binary { writeLong(checksum(data)); write(data) }
     }
@@ -69,7 +73,7 @@ internal object Checkpoint {
         return DataInputStream(bytes.inputStream()).run {
             require(readLong() == checksum(bytes.copyOfRange(8,bytes.size))) { "Ошибка CRC" }
             val schema=readInt()
-            if (schema !in 1..5 || readInt()!=1 || readInt()!=1) throw UnknownFormat()
+            if (schema !in 1..6 || readInt()!=1 || readInt()!=1) throw UnknownFormat()
             val id = readUTF().also { require(UUID.fromString(it).toString()==it) }
             val w = LivingWorld(readLong(),ArrayList(),if (copy) UUID.randomUUID().toString() else id,readLong())
             w.saved = readLong()
@@ -86,9 +90,19 @@ internal object Checkpoint {
                 w.history.add(readUTF().also { require(it.length<=512) })
             }
             repeat(readInt().also { require(it in 1..4800) }) { index ->
-                val p = Packet(readInt(),readDouble(),readDouble(),readDouble(),readDouble(),
+                var p = Packet(readInt(),readDouble(),readDouble(),readDouble(),readDouble(),
                     readDouble(),readDouble(),MatterMaterial.valueOf(readUTF()),readDouble(),readInt(),readInt())
-                require(p.id==index+1 && p.mass in .0001..1.0 && p.heat in 0.0..p.mass*10)
+                if(schema>=6) {
+                    val fused=readDouble();val nature=readUTF().takeIf { it.isNotEmpty() }?.let { CelestialNature.valueOf(it) }
+                    val spin=readDouble();val binding=readDouble()
+                    val mixture=if(readBoolean()) DoubleArray(MatterMaterial.entries.size) { readDouble() } else null
+                    require(fused in 0.0..(p.mass-p.water) && spin.isFinite() && binding.isFinite())
+                    require(nature==null || nature in listOf(CelestialNature.BLACK_HOLE,CelestialNature.WHITE_DWARF,CelestialNature.NEUTRON_STAR))
+                    require((nature==null)==(mixture==null))
+                    if(mixture!=null) require(mixture.all { it.isFinite() && it>=-1e-12 } && kotlin.math.abs(mixture.sum()-p.mass)<1e-8 && p.owner>0)
+                    p=p.copy(fused=fused,compact=nature,intrinsicSpin=spin,binding=binding,mixture=mixture)
+                }
+                require((if(schema<6) p.id==index+1 else p.id in 1..16_000_000 && p.id>(w.packets.lastOrNull()?.id ?: 0)) && p.mass in .0001..(if(p.isCompact) 50.0 else 1.0) && p.heat in 0.0..p.mass*10)
                 require(p.x in -1e10..1e10 && p.y in -1e10..1e10 && p.vx in -10.0..10.0 && p.vy in -10.0..10.0)
                 require(p.water in 0.0..p.mass && p.owner in 0 until w.nextBody && p.streak in -5..5)
                 w.packets.add(p)
@@ -117,6 +131,13 @@ internal object Checkpoint {
             if(schema>=5) {
                 w.lifeConfig=CivilizationConfig(colonization=readBoolean(),defense=readBoolean(),routes=readBoolean(),pace=readFloat().also { require(it in .5f..3f) })
                 w.lifeLearning=readBoolean()
+            }
+            w.nextPacket=(w.packets.lastOrNull()?.id ?: 0)+1
+            if(schema>=6) {
+                w.nextPacket=readInt().also { require(it>=w.nextPacket && it<=16_000_001) }
+                repeat(readInt().also { require(it in 0..4800) }) {
+                    val id=readInt().also { require(it in 1 until w.nextBody) };val streak=readInt().also { require(it in 1..5) };w.compactStreak[id]=streak
+                }
             }
             require(available()==0)
             w

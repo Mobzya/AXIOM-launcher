@@ -471,22 +471,23 @@ internal fun CosmicEnvironment(
             }
             for(front in world.thermalFronts) {
                 val center=Offset(viewport.x(front.x),viewport.y(front.y))
-                val alpha=(.40f*(1-front.radius/1.8f)*dim).coerceIn(0f,.40f)
+                val range=if(world.continuous).12f else 1.8f
+                val alpha=(.26f*(1-front.radius/range)*dim).coerceIn(0f,.26f)
                 val color=if(lightPalette)Color(0xffaf693c) else Color(0xffffb67b)
                 val radius=front.radius*unit
-                if(radius>1f){drawCircle(color,radius,center,alpha=alpha*.26f,style=Stroke(5.dp.toPx()));drawCircle(color,radius,center,alpha=alpha,style=Stroke(1.dp.toPx()))}
+                if(radius>1f && alpha>0f){drawCircle(color,radius,center,alpha=alpha*.20f,style=Stroke(2.dp.toPx()));drawCircle(color,radius,center,alpha=alpha,style=Stroke(.7.dp.toPx()))}
             }
             for (impact in world.collisionFlashes) {
-                val alpha = (1f - impact.age / .90f).coerceIn(0f, 1f) * impact.strength * dim
+                val alpha = (1f - impact.age / (if(world.continuous).42f else .90f)).coerceIn(0f, 1f) * impact.strength * dim
                 if (alpha <= 0f) continue
                 val center = Offset(viewport.x(impact.x), viewport.y(impact.y))
                 val ink = if (lightPalette) Color(0xff9e552c) else Color(0xfff0ae79)
                 if (!world.reducedMotion) {
-                    val radius = unit * (.014f + impact.age * .12f)
+                    val radius = unit * (if(world.continuous).0035f + impact.age*.035f else .014f + impact.age * .12f)
                     drawCircle(ink, radius, center, alpha = alpha * .82f, style = Stroke(1.2.dp.toPx()))
-                    drawCircle(ink, radius * .72f, center, alpha = alpha * .32f, style = Stroke(.75.dp.toPx()))
+                    if(!world.continuous)drawCircle(ink, radius * .72f, center, alpha = alpha * .32f, style = Stroke(.75.dp.toPx()))
                 }
-                drawCircle(ink, unit * .016f, center, alpha = alpha * .28f)
+                drawCircle(ink, unit * (if(world.continuous).006f else .016f), center, alpha = alpha * .24f)
             }
             drawCosmicSystems(world, viewport, renderedBodies, dim, now.takeIf { it > 0L } ?: System.nanoTime(), trailPath)
         }

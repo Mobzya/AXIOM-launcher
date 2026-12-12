@@ -383,6 +383,7 @@ internal class CosmicWorld(
     private val discovery=LivingDiscovery()
     var discoveries by mutableStateOf(DiscoveryState());private set
     var habitats by mutableStateOf<List<Habitat>>(emptyList());private set
+    var bodyComposition by mutableStateOf<Map<Int,List<Pair<String,Double>>>>(emptyMap());private set
     var thermalFronts by mutableStateOf<List<ThermalFront>>(emptyList())
         private set
     var compactMergers by mutableStateOf<List<CompactMerger>>(emptyList())
@@ -452,7 +453,7 @@ internal class CosmicWorld(
         quantum.restore(QuantumExperiment().snapshot());quantumReading=quantum.reading
         radiationDose.clear();doseSerial=-1;exposedBodies.clear()
         meteorWaves=0;nextMeteorWave=0f;accretionLight=emptyMap()
-        compactMergers=emptyList();compactMergerCount=0;thermalFronts=emptyList();discovery.restore(DiscoveryState());discoveries=discovery.state;habitats=emptyList();fieldFrame=null;fieldClock=0f
+        compactMergers=emptyList();compactMergerCount=0;thermalFronts=emptyList();discovery.restore(DiscoveryState());discoveries=discovery.state;habitats=emptyList();bodyComposition=emptyMap();fieldFrame=null;fieldClock=0f
     }
     private fun advanceSystems(h:Float) {
         if(compactMergers.isNotEmpty())compactMergers=compactMergers.map {it.copy(age=it.age+h)}.filter {it.age<it.duration}
@@ -1475,6 +1476,7 @@ internal class CosmicWorld(
         val latest=sand.summarizeBodies(bodies)
         stellarFuel.keys.retainAll(latest.map {it.id}.toSet())
         val groups=sand.grains.groupBy {it.owner}
+        bodyComposition=groups.filterKeys{it>=0}.mapValues{(_,group)->val c=MixtureChemistry.combine(group);c.indices.filter{c[it]>.001}.sortedByDescending{c[it]}.take(8).map{MixtureChemistry.name(it) to c[it]}}
         bodies=latest.map { body ->
             val group=groups[body.id] ?: return@map body
             if(body.nature!=CelestialNature.ORDINARY)return@map body

@@ -80,9 +80,7 @@ internal class UniverseSession(dir: File) {
         publish(true)
     }
 
-    private fun energy() = engine.gravity.potential + w.packets.sumOf {
-        .5*it.mass*(it.vx*it.vx+it.vy*it.vy)+it.heat-it.water*.001
-    }
+    private fun energy() = w.mechanicalEnergy(engine.gravity.potential)
 
     private fun publish(force: Boolean) {
         val now = System.nanoTime()
@@ -101,7 +99,7 @@ internal class UniverseSession(dir: File) {
             w.speed.toFloat(),w.gravity.toFloat(),w.history.toList(),cost,
             if (w.speed==.0) 0f else tps,clock.backlog,clock.dropped,w.live,w.saved,
             energy()+w.emitted-w.work-w.initialEnergy,w.emitted,
-            w.packets.sumOf { it.mass*(it.x*it.vy-it.y*it.vx) },w.inspect(),w.created,store.size(w.id),w.civilization.reading,w.lifeEnabled,w.gravityLearner.reading,w.quantum.reading,w.lifeConfig,w.lifeLearning)
+            w.angularMomentum(),w.inspect(),w.created,store.size(w.id),w.civilization.reading,w.lifeEnabled,w.gravityLearner.reading,w.quantum.reading,w.lifeConfig,w.lifeLearning)
     }
 
     private fun rememberTick() {
@@ -276,10 +274,10 @@ internal class UniverseSession(dir: File) {
                   heat: Float, velocity: Float) = command {
         val before = energy()
         if (action=="Добавить") {
-            require(w.packets.size<4800 && w.packets.sumOf { it.mass }+amount<=50) { "Достигнут предел вещества" }
+            require(w.nextPacket<16_000_000 && w.packets.size<4800 && w.packets.sumOf { it.mass }+amount<=50) { "Достигнут предел вещества" }
             require(w.packets.none { hypot(it.x-x,it.y-y)<it.radius }) { "Выберите свободную точку" }
             val mass = amount.toDouble()
-            w.packets.add(Packet(w.packets.size+1,x.toDouble(),y.toDouble(),velocity.toDouble(),
+            w.packets.add(Packet(w.nextPacket++,x.toDouble(),y.toDouble(),velocity.toDouble(),
                 .0,mass,mass*heat*.000001,species))
             engine = Dynamics(w)
         } else {

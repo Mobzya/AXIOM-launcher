@@ -54,6 +54,17 @@ class StabilityRegressionTest {
             assertEquals(id,w.worldId);assertEquals(mass,w.sand.totals().mass,0.0)
         }finally{dir.deleteRecursively()}
     }
+    @Test fun oldAutosaveCannotOverwriteNewWorld() {
+        val dir=Files.createTempDirectory("axiom-save-order").toFile()
+        try {
+            val store=ObservatoryStore(dir);val w=CosmicWorld(store=store)
+            val old=store.open()!!;val order=store.nextSequence()
+            w.reset();val current=store.open()!!
+            assertNotEquals(old.id,current.id)
+            assertFalse(store.save(old,order))
+            assertEquals(current.id,store.open()!!.id)
+        }finally{dir.deleteRecursively()}
+    }
     @Test fun boundedRuntimeAndFiniteState() {
         for(requested in listOf(120,700)){
             val a=AstronomicalUniverse().apply{continuumPhysics=true;advancedMatter=true;updateMode(MatterMode.DETAILED)}

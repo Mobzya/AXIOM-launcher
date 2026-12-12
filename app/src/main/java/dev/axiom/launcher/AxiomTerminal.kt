@@ -70,16 +70,11 @@ internal fun AxiomTerminal(
     onModel: (MathKind?) -> Unit,
     onLab: (LabKind?) -> Unit,
     onTimeScale: (Float) -> Unit,
-    onRewind: (Int) -> Boolean,
-    onSpawnBinary: () -> Unit,
+    onRewind: (Int) -> Unit,
     onThemeMode: (AxiomThemeMode) -> Unit,
     onProfile: () -> Boolean,
-    onEvent: (CosmicEventKind) -> Unit,
-    onSurprise: () -> Unit,
-    onDepth: (Float) -> Unit,
     onGravity: (Float) -> Unit,
-    onReset: () -> Unit,
-    onSpawn: () -> Unit,
+    onObservatory: () -> Unit,
     onLaunch: (InstalledApp) -> Unit,
     onOpenAtlas: () -> Unit,
     onBack: () -> Unit
@@ -128,23 +123,14 @@ internal fun AxiomTerminal(
                 append("Скорость мира: ${parsed.speed}× ✓")
             }
             is AxCommand.Rewind -> {
-                append(if (onRewind(parsed.seconds))
-                    "Вселенная перемотана на ${parsed.seconds} секунд ✓"
-                    else "Недостаточно кадров для повтора")
+                onRewind(parsed.seconds)
+                append("Запрошена перемотка · ${parsed.seconds} с")
             }
             is AxCommand.Theme -> {
                 onThemeMode(parsed.mode)
                 append("Тема: ${parsed.mode.name.lowercase()} ✓")
             }
-            AxCommand.SpawnBinary -> {
-                onSpawnBinary()
-                append("Двойная система создана ✓")
-            }
-            AxCommand.Field -> {
-                // The actual hold-and-drag gravity brush lives on HOME.
-                append("На HOME удерживай палец и веди — появится гравитационное поле.")
-                onBack()
-            }
+            AxCommand.SpawnBinary, AxCommand.Field -> onObservatory()
             is AxCommand.Model -> {
                 onModel(parsed.kind)
                 append("Математическая сцена: ${parsed.kind?.name ?: "случайная"}  ✓")
@@ -153,14 +139,7 @@ internal fun AxiomTerminal(
                 if (eventHistory.isEmpty()) "Событий пока нет"
                 else eventHistory.takeLast(8).joinToString("\n", prefix = "TIMELINE:\n")
             )
-            is AxCommand.Event -> {
-                if (parsed.kind == null) onSurprise() else onEvent(parsed.kind)
-                append("Сценарий: ${parsed.kind?.name ?: "случайный"}  ✓")
-            }
-            is AxCommand.Depth -> {
-                onDepth(parsed.delta)
-                append("Сдвиг перспективы: ${parsed.delta} ✓")
-            }
+            is AxCommand.Event, is AxCommand.Depth -> onObservatory()
             is AxCommand.Gravity -> {
                 onGravity(parsed.value)
                 append("G = ${"%.2f".format(Locale.US, parsed.value)}  ✓")
@@ -194,17 +173,10 @@ internal fun AxiomTerminal(
             AxCommand.Physics -> append(
                 "UNIVERSE / LIVE\nТела: $bodyCount\nГравитация: " +
                 "${"%.2f".format(Locale.US, gravity)}\n" +
-                "Событие: $currentEpisode\\n" +
-                "Глубинные слои · 60 Гц · мягкая гравитация"
+                "Мир: $currentEpisode\\n" +
+                "Шаг модели 1/60"
             )
-            AxCommand.Spawn -> {
-                onSpawn()
-                append("Новый объект добавлен в физическую среду ✓")
-            }
-            AxCommand.Reset -> {
-                onReset()
-                append("Вселенная перезапущена ✓")
-            }
+            AxCommand.Spawn, AxCommand.Reset -> onObservatory()
             AxCommand.Clock -> append(
                 SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
             )
@@ -290,8 +262,7 @@ internal fun AxiomTerminal(
                     "lab wave","lab neural","lab life","lab julia",
                     "lab lorenz","lab pendulum","lab reaction",
                     "speed 0.5","speed 1","pause","resume",
-                    "rewind 3","spawn binary","theme auto",
-                    "event encounter","event reaction","model transformer"
+                    "rewind 3","theme auto","timeline","model transformer"
                 )
                 options.filter { it.startsWith(command.trim(),ignoreCase=true) }
                     .take(4)

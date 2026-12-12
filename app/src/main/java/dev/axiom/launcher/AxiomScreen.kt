@@ -146,24 +146,16 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
     var query by remember { mutableStateOf("") }
     var atlasQuery by remember { mutableStateOf("") }
     var atlasFilter by remember { mutableStateOf("Все") }
-    val world = remember {
-        CosmicWorld(
-            initialMatterMode = matterModeFromPreference(
-                prefs.getString("matter_mode", MatterMode.BALANCED.name)),
-            initialPreset = CosmicPreset.entries.firstOrNull {
-                it.name == prefs.getString("cosmic_preset",
-                    CosmicPreset.SOLAR_SYSTEM.name)
-            } ?: CosmicPreset.SOLAR_SYSTEM
-        )
+    val world = (context as MainActivity).universe
+    val sky = remember { Camera() }
+    LaunchedEffect(mode, resumeVersion) {
+        world.visibility(mode == AxiomMode.HOME || mode == AxiomMode.SEARCH)
+        world.dim = mode == AxiomMode.SEARCH
     }
     val lab = remember { ScienceLab() }
     var terminalInitial by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
-        world.updateGravity(prefs.getFloat("gravity", 1f))
-        world.updateMaximumBodies(prefs.getInt("max_bodies",23))
-        world.updateWalls(prefs.getBoolean("wall_mode",false))
-        world.updateMatterMode(matterModeFromPreference(
-            prefs.getString("matter_mode", MatterMode.BALANCED.name)))
+        world.detailed = prefs.getString("matter_mode", "") == MatterMode.DETAILED.name
     }
     var favorites by remember {
         mutableStateOf(prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet())
@@ -224,18 +216,10 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
             AxiomBackup.import(context, json)
         }.onSuccess {
             favorites = prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()
-            world.updateGravity(prefs.getFloat("gravity", 1f))
             themeMode = modeFromPreference(prefs.getString("theme_mode", "DARK"))
             sunStart=prefs.getInt("day_start",7*60).coerceIn(0,1439)
             sunEnd=prefs.getInt("night_start",19*60).coerceIn(0,1439)
-            world.updateMaximumBodies(prefs.getInt("max_bodies",23))
-            world.updateWalls(prefs.getBoolean("wall_mode",false))
-            world.updateMatterMode(matterModeFromPreference(
-                prefs.getString("matter_mode", MatterMode.BALANCED.name)))
-            world.loadPreset(CosmicPreset.entries.firstOrNull {
-                it.name == prefs.getString("cosmic_preset",
-                    CosmicPreset.DEEP_SPACE.name)
-            } ?: CosmicPreset.DEEP_SPACE)
+            world.detailed = prefs.getString("matter_mode", "") == MatterMode.DETAILED.name
             refresh++
             Toast.makeText(context, "Настройки AXIOM восстановлены", Toast.LENGTH_SHORT).show()
         }.onFailure {
@@ -313,72 +297,9 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
             .background(AX_BLACK)
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .imePadding()
-            .pointerInput(world, mode) {
-                // Ambient gestures must never steal touches from search or overlays.
-                if (mode == AxiomMode.HOME) {
-                    detectTapGestures(
-                        onTap = { point ->
-                            world.interact(
-                                point.x / size.width.toFloat().coerceAtLeast(1f),
-                                point.y / size.height.toFloat().coerceAtLeast(1f)
-                            )
-                        },
-                        onDoubleTap = { point ->
-                            val x = point.x / size.width.toFloat().coerceAtLeast(1f)
-                            val y = point.y / size.height.toFloat().coerceAtLeast(1f)
-                            val math = world.mathMoment
-                            if (math.active && x in (math.x-.06f)..(math.x+.43f) &&
-                                y in (math.y-.06f)..(math.y+.34f)) {
-                                lab.select(when(math.kind) {
-                                    MathKind.BACKPROP, MathKind.ATTENTION,
-                                    MathKind.TRANSFORMER, MathKind.SOFTMAX ->
-                                        LabKind.NEURAL
-                                    MathKind.LIFE, MathKind.L_SYSTEM -> LabKind.LIFE
-                                    MathKind.JULIA, MathKind.MANDELBROT -> LabKind.JULIA
-                                    MathKind.LORENZ -> LabKind.LORENZ
-                                    MathKind.PENDULUM -> LabKind.PENDULUM
-                                    MathKind.PCA -> LabKind.PCA
-                                    MathKind.FOURIER -> LabKind.FOURIER
-                                    else -> LabKind.WAVE
-                                })
-                                mode = AxiomMode.LAB
-                            } else world.disturb(x, y)
-                        }
-                    )
-                }
-            }
-            .pointerInput(world, mode) {
-                if (mode == AxiomMode.HOME) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { pos ->
-                            world.startBrush(
-                                pos.x / size.width.toFloat().coerceAtLeast(1f),
-                                pos.y / size.height.toFloat().coerceAtLeast(1f))
-                        },
-                        onDrag = { change, _ ->
-                            world.moveBrush(
-                                change.position.x / size.width.toFloat().coerceAtLeast(1f),
-                                change.position.y / size.height.toFloat().coerceAtLeast(1f))
-                            change.consume()
-                        },
-                        onDragEnd = { world.endBrush() },
-                        onDragCancel = { world.endBrush() }
-                    )
-                }
-            }
-            .pointerInput(mode) {
-                if (mode == AxiomMode.HOME) {
-                    detectHorizontalDragGestures { change, amount ->
-                        world.shiftPerspective(
-                            amount / size.width.toFloat().coerceAtLeast(1f) * 2f
-                        )
-                        change.consume()
-                    }
-                }
-            }
             // Parent-level gesture detector; swiping empty space opens the atlas.
-            .pointerInput(mode) {
-                if (mode == AxiomMode.HOME) {
+            .pointerInput(mode, observatoryOpen) {
+                if (mode == AxiomMode.HOME && !observatoryOpen) {
                     var dragged = 0f
                     detectVerticalDragGestures(
                         onDragStart = { dragged = 0f },
@@ -395,8 +316,9 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
     ) {
         val searching = mode == AxiomMode.SEARCH
         val suggestionLimit = (maxHeight * .44f).coerceAtMost(350.dp)
-        val restTop = (maxHeight - 57.dp) / 2f
-        val activeTop = (maxHeight * .115f).coerceAtLeast(25.dp)
+        val compactHome = maxHeight < 520.dp
+        val restTop = (maxHeight - (if(compactHome) 162.dp else 196.dp)).coerceAtLeast(90.dp)
+        val activeTop = (maxHeight * .115f).coerceAtLeast(78.dp)
         val dockTop by animateDpAsState(
             targetValue = if (searching) activeTop else restTop,
             animationSpec = spring(
@@ -406,39 +328,10 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
             label = "physical dock translation"
         )
 
-        // Atlas/terminal/settings cover the background: stop all physics drawing
-        // and frame updates while those screens are visible to protect scroll latency.
         if (mode == AxiomMode.HOME || mode == AxiomMode.SEARCH) {
-            CosmicEnvironment(
-                world = world,
-                interacting = mode != AxiomMode.HOME || observatoryOpen,
-                modifier = Modifier.fillMaxSize()
-            )
+            CosmicEnvironment(world,sky,searching,observatoryOpen)
         }
-
-        // Tapping a nearby entity opens a tiny, self-dismissing scientific inspector.
-        val inspected = world.selectedBody
-        if (mode == AxiomMode.HOME && inspected != null) {
-            Column(
-                Modifier.align(Alignment.BottomStart)
-                    .padding(start = 23.dp, bottom = 56.dp)
-                    .background(AX_SURFACE.copy(alpha = .92f), RoundedCornerShape(14.dp))
-                    .border(1.dp, AX_BORDER, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 14.dp, vertical = 11.dp)
-            ) {
-                Text("OBJECT  /  ${inspected.id}", color = AX_GRAY,
-                    fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                Text("m = ${"%.2f".format(java.util.Locale.US, inspected.mass)}   " +
-                    "z = ${"%.2f".format(java.util.Locale.US, inspected.depth)}",
-                    color = AX_WHITE, fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace)
-                Text("v = ${"%.3f".format(java.util.Locale.US,
-                    kotlin.math.hypot(inspected.vx, inspected.vy))}",
-                    color = AX_GRAY, fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace)
-            }
-        }
-        if (mode == AxiomMode.HOME || mode == AxiomMode.SEARCH) {
+        if (!observatoryOpen && (mode == AxiomMode.HOME || mode == AxiomMode.SEARCH)) {
             Column(
                 modifier = Modifier.fillMaxWidth()
                     // Defer the animated position to the layout phase, not composition.
@@ -505,7 +398,7 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
             }
         }
 
-        if (mode == AxiomMode.HOME || mode == AxiomMode.SEARCH) {
+        if (searching && !observatoryOpen) {
             TerminalCorner(
                 modifier = Modifier.align(Alignment.TopStart)
                     .padding(top = 11.dp, start = 19.dp),
@@ -518,7 +411,7 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
             )
         }
 
-        if (mode == AxiomMode.HOME || mode == AxiomMode.SEARCH) {
+        if (!observatoryOpen && (mode == AxiomMode.HOME || mode == AxiomMode.SEARCH)) {
             SettingsCorner(
                 Modifier.align(Alignment.TopEnd).padding(top = 11.dp, end = 19.dp)
             ) {
@@ -529,41 +422,25 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
         }
 
         if (mode == AxiomMode.HOME && !observatoryOpen) {
-            Box(Modifier.align(Alignment.BottomEnd)
-                .padding(end = 22.dp,bottom = 30.dp)
-                .size(54.dp).clip(RoundedCornerShape(18.dp))
-                .background(Brush.linearGradient(listOf(
-                    Color(0xff527d99).copy(alpha = .48f),
-                    AX_TILE,
-                    Color(0xff746096).copy(alpha = .42f)
-                )))
-                .border(1.dp,AX_BORDER,RoundedCornerShape(18.dp))
-                .clickable { observatoryOpen = true }
-                .semantics {
-                    contentDescription = "Открыть обсерваторию и создание планет"
-                },
-                contentAlignment = Alignment.Center) {
-                Text("✦",color=AX_WHITE,fontSize=24.sp)
+            if(!compactHome) LivingHomeHeader(world,Modifier.align(Alignment.TopStart).padding(start=27.dp,top=30.dp))
+            val favoriteApps=apps.filter { it.packageName in favorites }.take(5)
+            if(!compactHome && favoriteApps.isNotEmpty()) Row(Modifier.align(Alignment.BottomCenter).padding(bottom=211.dp),
+                horizontalArrangement=androidx.compose.foundation.layout.Arrangement.spacedBy(17.dp)) {
+                favoriteApps.forEach { app ->
+                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).clickable { openApp(app) }
+                        .semantics { contentDescription=app.label },contentAlignment=Alignment.Center) { AxiomAppIcon(app,34.dp) }
+                }
             }
+            HomeNavigation(Modifier.align(Alignment.BottomCenter).padding(horizontal=24.dp)
+                .padding(bottom=if(compactHome) 12.dp else 28.dp),
+                onApps=::atlas,onCosmos={observatoryOpen=true},onTerminal={
+                    terminalInitial="";mode=AxiomMode.TERMINAL
+                })
+            if(!compactHome) Text(world.stats.name,color=AX_GRAY,fontSize=10.sp,
+                modifier=Modifier.align(Alignment.BottomCenter).padding(bottom=113.dp))
         }
         if (mode == AxiomMode.HOME && observatoryOpen) {
-            Box(Modifier.fillMaxSize()
-                .background(AX_BLACK.copy(alpha=.45f))
-                .clickable { observatoryOpen=false })
-            Box(Modifier.align(Alignment.BottomCenter)
-                .padding(horizontal=16.dp).padding(bottom=32.dp)) {
-            UniverseControlPanel(
-                grainCount = world.sand.grains.size,
-                maxGrains = world.matterMode.maxParticles,
-                onSpawn = { material,mass -> world.createObject(material,mass) },
-                onPerturb = { power ->
-                    world.applyObservatoryImpulse(.5f,.5f,power)
-                },
-                onEvent = { power -> world.triggerRandomEvent(power) },
-                onTime = { speed -> world.updateTimeScale(speed) },
-                onDismiss = { observatoryOpen = false }
-            )
-            }
+            UniverseControlPanel(world,sky) { observatoryOpen=false }
         }
 
         if (mode == AxiomMode.ATLAS) {
@@ -599,46 +476,15 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
                     sunEnd=it.coerceIn(0,1439)
                     prefs.edit().putInt("night_start",sunEnd).apply()
                 },
-                maximumBodies = world.maxBodies,
-                matterMode = world.matterMode,
-                cosmicPreset = world.preset,
-                onCosmicPreset = { next ->
-                    world.loadPreset(next)
-                    prefs.edit().putString("cosmic_preset", next.name).apply()
-                    mode = AxiomMode.HOME
-                },
+                matterMode = if (world.detailed) MatterMode.DETAILED else MatterMode.BALANCED,
                 onMatterMode = { next ->
-                    world.updateMatterMode(next)
+                    world.detailed = next == MatterMode.DETAILED
                     prefs.edit().putString("matter_mode", next.name).apply()
                 },
-                particleCount = world.sand.grains.count { it.owner < 0 },
-                boundParticleCount = world.sand.grains.count { it.owner >= 0 },
-                totalMatterMass = world.sand.totals().mass,
-                physicsCostMs = world.physicsCostMs,
-                onStressTest = {
-                    world.populateStressScene(4600)
-                    prefs.edit().putString("matter_mode",
-                        MatterMode.DETAILED.name).apply()
-                },
-                reactionCount = world.sand.reactions,
-                planetCount = world.bodies.count {
-                    it.stellarClass == StellarClass.PLANET
-                },
-                onMaximumBodies = {
-                    world.updateMaximumBodies(it)
-                    prefs.edit().putInt("max_bodies",world.maxBodies).apply()
-                },
-                wallsEnabled = world.wallsEnabled,
-                onWallsEnabled = {
-                    world.updateWalls(it)
-                    prefs.edit().putBoolean("wall_mode",it).apply()
-                },
-                gravity = world.gravity,
-                onGravity = {
-                    world.updateGravity(it)
-                    prefs.edit().putFloat("gravity", world.gravity).apply()
-                },
-                onResetUniverse = { world.reset() },
+                particleCount = world.stats.count-world.stats.bound,
+                boundParticleCount = world.stats.bound,
+                totalMatterMass = world.stats.mass,
+                physicsCostMs = world.stats.cost,
                 onSelectHome = {
                     runCatching {
                         context.startActivity(android.content.Intent(
@@ -654,9 +500,8 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
                     lab.select(LabKind.WAVE)
                     mode = AxiomMode.LAB
                 },
-                timeScale = world.timeScale,
-                onTimeScale = { world.updateTimeScale(it) },
-                onBinary = { world.spawnBinary() },
+                timeScale = world.stats.speed,
+                onTimeScale = world::speed,
                 onRewind = { world.rewind(3) },
                 onExport = { exportSettings.launch("axiom-settings.json") },
                 onImport = { importSettings.launch(arrayOf("application/json",
@@ -664,10 +509,6 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
                 onProfiler = { meter.toggle() },
                 profilerEnabled = meter.enabled,
                 profilerSummary = meter.summary,
-                onSurprise = { world.triggerRandomEvent() },
-                onEventIntensity = { world.triggerRandomEvent(it) },
-                currentEpisode = world.episode.kind.name +
-                    " / " + world.episode.intensity.label,
                 onTerminal = {
                     terminalInitial = ""
                     mode = AxiomMode.TERMINAL
@@ -687,36 +528,30 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
             AxiomTerminal(
                 initial = terminalInitial,
                 apps = apps,
-                gravity = world.gravity,
-                bodyCount = world.bodies.size,
-                currentEpisode = world.episode.kind.name +
-                    " / " + world.episode.intensity.label,
-                eventHistory = world.eventHistory,
-                onModel = { world.summonMath(it) },
+                gravity = world.stats.gravity,
+                bodyCount = world.stats.bodies,
+                currentEpisode = world.stats.name,
+                eventHistory = world.stats.history,
+                onModel = {
+                    world.mathMoment = MathMoment(it ?: MathKind.entries.random(),duration=24f)
+                    close()
+                },
                 onLab = { choice ->
                     lab.select(choice ?: LabKind.WAVE)
                     keyboard?.hide()
                     focus.clearFocus()
                     mode = AxiomMode.LAB
                 },
-                onTimeScale = { world.updateTimeScale(it) },
-                onRewind = { world.rewind(it) },
-                onSpawnBinary = { world.spawnBinary() },
+                onTimeScale = world::speed,
+                onRewind = world::rewind,
                 onThemeMode = { next ->
                     themeMode = next
                     AxiomColors.apply(next,schedule=ThemeSchedule(sunStart,sunEnd))
                     prefs.edit().putString("theme_mode", next.name).apply()
                 },
                 onProfile = { meter.toggle() },
-                onEvent = { world.trigger(it) },
-                onSurprise = { world.triggerRandomEvent() },
-                onDepth = { world.shiftPerspective(it) },
-                onGravity = {
-                    world.updateGravity(it)
-                    prefs.edit().putFloat("gravity", world.gravity).apply()
-                },
-                onReset = { world.reset() },
-                onSpawn = { world.spawnFromCorner() },
+                onGravity = world::gravity,
+                onObservatory = { close(); observatoryOpen = true },
                 onLaunch = ::openApp,
                 onOpenAtlas = ::atlas,
                 onBack = ::close

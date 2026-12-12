@@ -46,10 +46,10 @@ internal fun parseAxCommand(input: String): AxCommand {
         "help", "?", "man" -> AxCommand.Output(
             "help · ls · find <имя> · open <имя>\n" +
             "calc <выражение> · gravity <0.25..2.2>\n" +
-            "physics · fps · spawn · binary · reset · battery · clock\n" +
+            "physics · fps · field · timeline · battery · clock\n" +
             "speed <0|.25|.5|1|2> · pause · resume · rewind [1..8]\n" +
             "lab <wave|neural|life|julia|lorenz|pendulum|...>\n" +
-            "theme <dark|light|auto> · field · event · depth\n" +
+            "theme <dark|light|auto> · models\n" +
             "note <текст> · notes · wifi · bluetooth\n" +
             "display · notifications · clear · exit"
         )
@@ -108,13 +108,7 @@ internal fun parseAxCommand(input: String): AxCommand {
             }
         }
         "timeline", "history" -> AxCommand.Timeline
-        "events", "scenarios" -> AxCommand.Output(
-            "Сценарии: meteor, lens, nova, pulsar, wormhole, nebula, " +
-            "encounter, filament, radiation, ring, reaction, blackhole, " +
-            "eclipse, web, phasetide, mega, merger, void, caustic (крайне редкие), " +
-            "echo, capture, jet, resonance, nursery, darkflow, geometry, flare, dualring, cascade. " +
-            "Введи event <сценарий> или event для случайного."
-        )
+        "events", "scenarios" -> AxCommand.Output("История мира · timeline, обсерватория · field")
         "event", "scenario" -> {
             val kind = when (arg.lowercase()) {
                 "meteor", "meteors", "comet" -> CosmicEventKind.METEORS

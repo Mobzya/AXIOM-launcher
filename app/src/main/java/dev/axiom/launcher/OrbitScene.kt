@@ -113,6 +113,9 @@ internal fun CosmicEnvironment(
     val lightPalette = AxiomColors.palette.light
     val animate = world.timeScale > 0f && (!searching || world.continuous)
     var displayNanos by remember { mutableLongStateOf(0L) }
+    val fieldBitmap=remember { android.graphics.Bitmap.createBitmap(48,48,android.graphics.Bitmap.Config.ARGB_8888) }
+    val fieldPaint=remember { Paint(Paint.FILTER_BITMAP_FLAG) }
+    var lastField=remember { arrayOfNulls<FieldFrame>(1) }
     val glowPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val glowMatrix = remember { Matrix() }
     val stellarGlows = remember {
@@ -204,6 +207,13 @@ internal fun CosmicEnvironment(
         val renderedBodies = interpolateBodies(snapshot, blend)
         val viewport = UniverseViewport(size.width,size.height)
         val unit = viewport.side
+        world.fieldFrame?.let { field ->
+            if(!searching && field.size==48) {
+                if(lastField[0]!==field){fieldBitmap.setPixels(field.pixels,0,48,0,0,48,48);lastField[0]=field}
+                fieldPaint.alpha=(dim*if(lightPalette)160 else 220).toInt().coerceIn(0,255)
+                drawIntoCanvas{ canvas->canvas.nativeCanvas.drawBitmap(fieldBitmap,null,android.graphics.RectF(viewport.x(field.left),viewport.y(field.top),viewport.x(field.right),viewport.y(field.bottom)),fieldPaint) }
+            }
+        }
         val ink = if (AxiomColors.palette.light) Color(0xff526f86) else Color(0xffa4bad1)
         val lenses=renderedBodies.filter {it.nature==CelestialNature.BLACK_HOLE}.take(3).toMutableList()
         if(world.episode.kind==CosmicEventKind.MICROLENSING)
@@ -415,7 +425,7 @@ internal fun CosmicEnvironment(
                 val gas=materials[k/heatLevels].gas;val heat=k%heatLevels
                 val packetSize=(radiusSums[k]/(count/2)).coerceIn(.65f,1.55f)
                 val base=(if(gas) 1.6f else 2.15f)*density*packetSize
-                if(!interacting && !reducedPower && heat>=3) {
+                if(!interacting && !reducedPower && heat>=3 && (frame.size<=7200 || heat>=5)) {
                     paint.strokeWidth=base*(if(heat>=5)3.5f else 2.2f)
                     paint.alpha=(dim*(12+heat*3)).toInt().coerceIn(0,255)
                     native.drawPoints(packedPoints,offsets[k],count,paint)

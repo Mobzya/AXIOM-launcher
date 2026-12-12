@@ -229,6 +229,8 @@ internal class CosmicWorld(
     var collisionFlashes by mutableStateOf<List<ContactFlash>>(emptyList())
         private set
     private var lastFlashAt = -1f
+    private var lastShockAt = -10f
+    private val shockPairs=HashMap<Pair<Int,Int>,Float>()
     private var lastBurstAt = -100f
     private val tunneled = mutableSetOf<Int>()
     private var nextMathAt = 13f
@@ -1429,6 +1431,7 @@ internal class CosmicWorld(
         eventAt = eventCadence.wait(0f) * .875f
         collisionFlashes = emptyList()
         lastFlashAt = -1f
+        lastShockAt=-10f;shockPairs.clear()
         lastBurstAt = -100f
         tunneled.clear()
         mathMoment = MathMoment()
@@ -1496,15 +1499,20 @@ internal class CosmicWorld(
             val group=groups[body.id] ?: return@map body
             if(body.nature!=CelestialNature.ORDINARY)return@map body
             val gas=group.sumOf {if(it.material.gas) it.mass.toDouble() else 0.0}/body.mass
-            val type=when {gas>.55 && body.temperature>2300 && body.mass>.4f -> StellarClass.STAR;gas>.60 -> StellarClass.CLOUD;else->StellarClass.PLANET}
+            val hydrogen=group.sumOf{it.mass*MixtureChemistry.hydrogenFraction(it)}
+            // Hot steam/oxidized material is not a fusion-powered star.
+            // Require a resolved, hydrogen-rich body before starting a fuel reservoir.
+            val established=stellarFuel[body.id]?.let{it>0}==true
+            val stellar=group.size>=16 && body.mass>=2f && gas>.55 && body.temperature>(if(established)2000 else 3000) && hydrogen/body.mass>(if(established).10 else .35)
+            val type=when {stellar -> StellarClass.STAR;gas>.60 -> StellarClass.CLOUD;else->StellarClass.PLANET}
             if(type==StellarClass.STAR) {
-                val fuel=stellarFuel.getOrPut(body.id){group.sumOf{it.mass*MixtureChemistry.hydrogenFraction(it)}}
+                val fuel=stellarFuel.getOrPut(body.id){hydrogen}
                 val used=min(fuel,body.mass*.0008*dt*(body.temperature/3000f).coerceIn(.5f,3f))
                 stellarFuel[body.id]=fuel-used
                 // Fuel is an explicit effective reservoir: record heat added to the existing grains.
                 if(used>0)for(p in group)p.heat+=used*.003*p.mass/body.mass
-                if(fuel-used<=0 && episode.kind==CosmicEventKind.QUIET) {
-                    val remnant=sand.formRemnant(body)
+                if(fuel>0 && used>0 && fuel-used<=0) {
+                    val remnant=sand.formRemnant(body.copy(stellarClass=StellarClass.STAR))
                     if(remnant!=null) {
                         eventHistory=(eventHistory+"Звезда №${body.id} → ${remnant.nature.title}: исчерпано топливо").takeLast(10)
                         stellarFuel.remove(body.id)
@@ -1580,7 +1588,7 @@ internal class CosmicWorld(
         if (inspectAge > 4.5f) selectedBody = null
         depthShift *= (1f - .5f * h)
         if (collisionFlashes.isNotEmpty())
-            collisionFlashes = collisionFlashes.map { it.copy(age = it.age + h) }.filter { it.age < .90f }
+            collisionFlashes = collisionFlashes.map { it.copy(age = it.age + h) }.filter { it.age < (if(continuous).42f else .90f) }
         if (ripples.isNotEmpty()) ripples = ripples.map { it.copy(age = it.age + h) }
             .filter { it.age < 1.7f }
         if (remnants.isNotEmpty()) remnants = remnants.map { it.copy(age = it.age + h) }
@@ -1634,11 +1642,16 @@ internal class CosmicWorld(
         }
         if(continuous && thermalFronts.isNotEmpty() && physicsFrameNumber%6L==0L) thermalFronts=thermalFronts.mapNotNull{sand.advanceThermalFront(it,h*6)}
         val impact = sand.lastImpact
-        if (impact != null && elapsed - lastFlashAt >= .18f) {
-            collisionFlashes = (collisionFlashes + impact).takeLast(4)
+        if (impact != null && elapsed - lastFlashAt >= (if(continuous).65f else .18f)) {
+            collisionFlashes = (collisionFlashes + impact).takeLast(if(continuous)2 else 4)
             lastFlashAt = elapsed
-            if(continuous && impact.strength>.50f && thermalFronts.size<4 && thermalFronts.none{hypot(it.x-impact.x,it.y-impact.y)<.06f && it.radius<.08f}) {
-                sand.emitThermalFront(impact.x,impact.y)?.let {thermalFronts=thermalFronts+it;eventHistory=(eventHistory+"Ударный нагрев · тепловой фронт").takeLast(10)}
+            val pair=sand.lastImpactBodies
+            shockPairs.entries.removeAll{elapsed-it.value>20f}
+            if(continuous && pair!=null && sand.lastImpactEnergy>=.000025 && elapsed-lastShockAt>=3f && elapsed-(shockPairs[pair] ?: -20f)>=8f && thermalFronts.size<2) {
+                sand.emitThermalFront(impact.x,impact.y,sand.lastImpactEnergy*.20)?.let {
+                    thermalFronts=thermalFronts+it;lastShockAt=elapsed;shockPairs[pair]=elapsed
+                    eventHistory=(eventHistory+"Столкновение тел · тепловой фронт").takeLast(10)
+                }
             }
         }
         advanceSystems(h)

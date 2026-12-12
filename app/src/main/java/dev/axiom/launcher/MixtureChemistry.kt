@@ -20,7 +20,7 @@ internal object MixtureChemistry {
         val c=p.mixture ?: return null
         return p.mass*(c[H]*.000080+c[O]*.000160+c[WATER]*.000030)
     }
-    fun react(a:SandGrain,b:SandGrain):Boolean {
+    fun react(a:SandGrain,b:SandGrain,potential:(MatterMaterial)->Double):Boolean {
         val ca=fractions(a) ?: return false
         val cb=fractions(b) ?: return false
         val t=.5*(a.heat/a.mass+b.heat/b.mass)/.000001
@@ -32,11 +32,15 @@ internal object MixtureChemistry {
         if(burned<1e-12)return false
         val total=a.mass.toDouble()+b.mass
         val c=doubleArrayOf((hydrogen-burned)/total,(oxygen-8*burned)/total,(water+9*burned)/total)
-        val released=burned*(.000080+8*.000160-9*.000030)
+        val before=(chemical(a) ?: a.mass*potential(a.material))+(chemical(b) ?: b.mass*potential(b.material))
+        val after=total*(c[H]*.000080+c[O]*.000160+c[WATER]*.000030)
+        val released=before-after
+        if(released<0 && a.heat+b.heat< -released)return false
         // Mix only supported species. Canonical phases are display labels.
+        val oldHeat=a.heat+b.heat
         for(p in listOf(a,b)) {
             p.mixture=c.copyOf()
-            p.heat+=released*p.mass/total
+            p.heat=(p.heat+released*(if(released>=0)p.mass/total else p.heat/oldHeat.coerceAtLeast(1e-20))).coerceAtLeast(0.0)
             val dominant=c.indices.maxByOrNull{c[it]} ?: H
             p.material=when(dominant){H->MatterMaterial.HYDROGEN;O->MatterMaterial.OXYGEN;else->MatterMaterial.STEAM}
         }

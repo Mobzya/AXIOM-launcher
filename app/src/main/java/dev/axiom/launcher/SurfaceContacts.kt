@@ -11,7 +11,9 @@ internal data class SurfaceReading(
     val radius: Double,
     val orbitingMass: Double = 0.0,
     val innerOrbit: Double = 0.0,
-    val outerOrbit: Double = 0.0
+    val outerOrbit: Double = 0.0,
+    val centerX:Double=0.0,val centerY:Double=0.0,
+    val centerVx:Double=0.0,val centerVy:Double=0.0
 )
 
 /** Connected components of condensed packets with near-contact separation.
@@ -23,6 +25,8 @@ internal class SurfaceContacts {
     private var yCell = IntArray(0)
     private var radii = DoubleArray(0)
     private var parents = IntArray(0)
+    private var largestRoot=emptyMap<Int,Int>()
+    fun isMainComponent(index:Int,owner:Int)=largestRoot[owner]==root(index)
 
     fun root(index: Int): Int {
         var i = index
@@ -121,13 +125,16 @@ internal class SurfaceContacts {
             group.mass += mass
             group.x += p.x * mass
             group.y += p.y * mass
+            group.vx += p.vx * mass;group.vy += p.vy * mass
             group.radius2 += mass * (p.x.toDouble() * p.x + p.y.toDouble() * p.y)
             group.packetArea += radii[i] * radii[i]
         }
         val largest = HashMap<Int, Component>()
-        for (group in surfaceByRoot.values) {
-            if (group.mass > (largest[group.owner]?.mass ?: 0.0)) largest[group.owner] = group
+        val roots=HashMap<Int,Int>()
+        for ((root,group) in surfaceByRoot) {
+            if (group.mass > (largest[group.owner]?.mass ?: 0.0)) {largest[group.owner] = group;roots[group.owner]=root}
         }
+        largestRoot=roots
         return (condensedMass.keys + gasMass.keys).associateWith { owner ->
             val group = largest[owner]
             val mass = group?.mass ?: 0.0
@@ -137,7 +144,9 @@ internal class SurfaceContacts {
                 val variance = (group.radius2 / mass - x * x - y * y).coerceAtLeast(0.0)
                 sqrt(2 * variance) + sqrt(group.packetArea / group.count)
             }
-            SurfaceReading(mass, gasMass[owner] ?: 0.0, (condensedMass[owner] ?: 0.0) - mass, radius)
+            SurfaceReading(mass, gasMass[owner] ?: 0.0, (condensedMass[owner] ?: 0.0) - mass, radius,
+                centerX=if(group==null)0.0 else group.x/mass,centerY=if(group==null)0.0 else group.y/mass,
+                centerVx=if(group==null)0.0 else group.vx/mass,centerVy=if(group==null)0.0 else group.vy/mass)
         }
     }
 
@@ -146,6 +155,7 @@ internal class SurfaceContacts {
         var mass = 0.0
         var x = 0.0
         var y = 0.0
+        var vx=0.0;var vy=0.0
         var radius2 = 0.0
         var packetArea = 0.0
     }

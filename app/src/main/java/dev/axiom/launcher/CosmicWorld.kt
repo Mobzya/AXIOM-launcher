@@ -1240,7 +1240,7 @@ internal class CosmicWorld(
 
     @Synchronized
     fun startBrush(x: Float, y: Float) {
-        val bounds = if (wallsEnabled) viewport.screenBounds() else SpaceBounds()
+        val bounds = if (wallsEnabled || continuous) viewport.screenBounds() else SpaceBounds()
         brushStartX = x.coerceIn(bounds.left, bounds.right)
         brushStartY = y.coerceIn(bounds.top, bounds.bottom)
         brushPrevX = brushStartX
@@ -1458,19 +1458,17 @@ internal class CosmicWorld(
             val gas=group.sumOf {if(it.material.gas) it.mass.toDouble() else 0.0}/body.mass
             val type=when {gas>.55 && body.temperature>2300 && body.mass>.4f -> StellarClass.STAR;gas>.60 -> StellarClass.CLOUD;else->StellarClass.PLANET}
             if(type==StellarClass.STAR) {
-                val fuel=stellarFuel.getOrPut(body.id){body.mass.toDouble()}
+                val fuel=stellarFuel.getOrPut(body.id){group.sumOf{if(it.material==MatterMaterial.HYDROGEN || it.material==MatterMaterial.PLASMA)it.mass.toDouble() else 0.0}}
                 val used=min(fuel,body.mass*.0008*dt*(body.temperature/3000f).coerceIn(.5f,3f))
                 stellarFuel[body.id]=fuel-used
                 // Fuel is an explicit effective reservoir: record heat added to the existing grains.
                 if(used>0)for(p in group)p.heat+=used*.003*p.mass/body.mass
                 if(fuel-used<=0 && episode.kind==CosmicEventKind.QUIET) {
-                    val heat=group.sumOf {it.heat}
-                    val ejected=heat*.35
-                    if(sand.disruptBody(body.id,ejected)) {
-                        group.forEach {it.heat*=.65}
-                        eventHistory=(eventHistory+"Смерть звезды №${body.id}: исчерпано топливо").takeLast(10)
-                        stellarFuel[body.id]=0.0
-                        return@map body.copy(stellarClass=StellarClass.CLOUD)
+                    val remnant=sand.formRemnant(body)
+                    if(remnant!=null) {
+                        eventHistory=(eventHistory+"Звезда №${body.id} → ${remnant.nature.title}: исчерпано топливо").takeLast(10)
+                        stellarFuel.remove(body.id)
+                        return@map remnant
                     }
                 }
             }

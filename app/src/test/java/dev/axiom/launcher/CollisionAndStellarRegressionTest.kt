@@ -26,8 +26,8 @@ class CollisionAndStellarRegressionTest {
 
     @Test fun quietContactsLoseRelativeKineticEnergy() {
         val a=AstronomicalUniverse().apply{continuumPhysics=true}
-        a.grains.add(grain(1,.498f,.5f,1,vx=.004f))
-        a.grains.add(grain(2,.502f,.5f,1,vx=-.004f))
+        a.grains.add(grain(1,.49697f,.5f,1,vx=.004f))
+        a.grains.add(grain(2,.50303f,.5f,1,vx=-.004f))
         val before=a.totals()
         a.step(1f/60,0f)
         val after=a.totals()

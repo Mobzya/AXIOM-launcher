@@ -458,7 +458,12 @@ private val manualPhenomena = linkedMapOf(
 private fun EnvironmentPage(world:CosmicWorld,onPersist:()->Unit) {
     SectionIntro("События и среда", "Настрой частоту, движение и вид космоса на домашнем экране.")
     if(!world.continuous) { EventControls(world,onPersist);UniverseCyclePanel(world,onPersist) }
-    else Text("Природные события следуют из состояния материи. Эксперименты можно запускать вручную в терминале.",color=AX_GRAY,fontSize=12.sp)
+    else {
+        Text("Природные события следуют из состояния материи. Ручные явления — внешний эксперимент, не эволюция.",color=AX_GRAY,fontSize=12.sp)
+        var experiments by remember { mutableStateOf(false) }
+        Action(if(experiments) "Скрыть эксперименты" else "Ручные физические эксперименты"){experiments=!experiments}
+        if(experiments)EventControls(world,onPersist)
+    }
     Toggle("Следы орбит","Показывать историю движения тел",world.showTrails) {
         world.configureObservation(trails=it); onPersist()
     }
@@ -513,7 +518,7 @@ private fun EnvironmentPage(world:CosmicWorld,onPersist:()->Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EventControls(world: CosmicWorld, onPersist: () -> Unit) {
-    Toggle("Автоматические события","Случайные явления и внешние прибытия",world.automaticEvents) {
+    if(!world.continuous) Toggle("Автоматические события","Случайные явления и внешние прибытия",world.automaticEvents) {
         world.configureObservation(events=it); onPersist()
     }
     if (world.automaticEvents) {

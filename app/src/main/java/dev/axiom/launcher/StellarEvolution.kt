@@ -116,8 +116,8 @@ internal fun LivingWorld.coalesce(group:List<Packet>,nature:CelestialNature,pote
     val heat=group.sumOf { it.heat }+relative
     val emittedFlare=max(min(heat*.15,relative*.5),max(0.0,heat-m*10))
     val spin=group.sumOf { it.intrinsicSpin+it.mass*((it.x-cx)*(it.vy-vy)-(it.y-cy)*(it.vx-vx)) }
-    val core=Packet(group.minOf { it.id },cx,cy,vx,vy,m,heat-emittedFlare,dominant,
-        water=group.sumOf { it.water },owner=owner,streak=3,fused=group.sumOf { it.fused },
+    val core=Packet(existing?.id ?: group.minOf { it.id },cx,cy,vx,vy,m,heat-emittedFlare,dominant,
+        water=group.sumOf { it.water },owner=owner,streak=3,fused=group.sumOf { it.fused }.coerceAtMost(m-group.sumOf { it.water }),
         compact=nature,intrinsicSpin=spin,binding=group.sumOf { it.binding },mixture=mix)
     val ids=group.mapTo(HashSet<Int>()) { it.id }
     packets.removeAll { it.id in ids }

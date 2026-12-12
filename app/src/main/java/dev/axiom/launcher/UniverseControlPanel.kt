@@ -478,7 +478,7 @@ private fun EnvironmentPage(world:CosmicWorld,onPersist:()->Unit) {
     SectionIntro("События и среда", "Настрой частоту, движение и вид космоса на домашнем экране.")
     if(!world.continuous) { EventControls(world,onPersist);UniverseCyclePanel(world,onPersist) }
     else {
-        Text("Природные события следуют из состояния материи. Ручные явления — внешний эксперимент, не эволюция.",color=AX_GRAY,fontSize=12.sp)
+        Text("В обычном режиме явления следуют из состояния материи. Внешние события можно включить отдельно.",color=AX_GRAY,fontSize=12.sp)
         var experiments by remember { mutableStateOf(false) }
         Action(if(experiments) "Скрыть эксперименты" else "Ручные физические эксперименты"){experiments=!experiments}
         if(experiments)EventControls(world,onPersist)
@@ -487,8 +487,15 @@ private fun EnvironmentPage(world:CosmicWorld,onPersist:()->Unit) {
             Toggle("Смена цветового акцента","Акцент соответствует выбранной палитре космоса.",world.matchSceneAccent){world.configureCosmos(accent=it);onPersist()}
             var choose by remember{mutableStateOf(false)}
             Action("Фон · "+world.appearancePreset.title){choose=!choose}
-            if(choose)FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                for(item in CosmicPreset.entries)Choice(item.title,world.appearancePreset==item){world.selectAppearance(item);choose=false;onPersist()}
+            if(choose){
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                    for(item in CosmicPreset.entries)Choice(item.title,world.appearancePreset==item){world.selectAppearance(item);choose=false;onPersist()}
+                }
+            }
+            var poolOpen by remember{mutableStateOf(false)}
+            Action("Палитры для смены · "+world.scenePool.size){poolOpen=!poolOpen}
+            if(poolOpen)FlowRow(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                for(item in CosmicPreset.entries)Choice(item.title,item in world.scenePool){val pool=if(item in world.scenePool)world.scenePool-item else world.scenePool+item;if(pool.isNotEmpty()){world.configureCosmos(pool=pool);onPersist()}}
             }
         }
     }
@@ -546,7 +553,7 @@ private fun EnvironmentPage(world:CosmicWorld,onPersist:()->Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EventControls(world: CosmicWorld, onPersist: () -> Unit) {
-    if(!world.continuous) Toggle("Автоматические события","Случайные явления и внешние прибытия",world.automaticEvents) {
+    Toggle(if(world.continuous)"Внешние автоматические события" else "Автоматические события",if(world.continuous)"Дополнительный экспериментальный режим; по умолчанию выключен." else "Случайные явления и внешние прибытия",world.automaticEvents) {
         world.configureObservation(events=it); onPersist()
     }
     if (world.automaticEvents) {

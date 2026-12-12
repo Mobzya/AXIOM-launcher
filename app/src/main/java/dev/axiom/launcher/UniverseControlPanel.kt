@@ -52,7 +52,7 @@ internal fun BoxScope.UniverseControlPanel(world: UniverseSession,cam: Camera,cl
             Action("Закрыть",click=close)
         }
         Row(Modifier.horizontalScroll(rememberScrollState())) {
-            listOf("Мир","Время","Анализ","История","Материя","Жизнь").forEachIndexed { index,title ->
+            listOf("Мир","Время","Анализ","История","Материя","Жизнь","Наука").forEachIndexed { index,title ->
                 Action(title,tab==index) { tab=index }
             }
         }
@@ -137,6 +137,16 @@ internal fun BoxScope.UniverseControlPanel(world: UniverseSession,cam: Camera,cl
                         Slider(heat,{ heat=it },valueRange=10f..4000f)
                         Slider(velocity,{ velocity=it },valueRange=-.15f.. .15f)
                         Action("Добавить пакет") { world.intervene("Добавить",cam.center.x,cam.center.y,species,mass,heat,velocity) }
+                    }
+                    6 -> {
+                        val l=s.learning;val q=s.quantum
+                        Text("Оценка G по наблюдениям",color=AX_WHITE)
+                        Text("Измерений ${l.samples} · G/G₀ %.4f".format(l.gravity),color=AX_GRAY,fontSize=12.sp)
+                        l.relativeError?.let { Text("Относительная ошибка %.2f%%".format(it*100),color=AX_GRAY,fontSize=12.sp) }
+                        Text("Наблюдатель не управляет физикой; оценка по центрам групп приближённая.",color=AX_GRAY,fontSize=12.sp)
+                        Text("Независимый двухуровневый квантовый эксперимент",color=AX_WHITE)
+                        Text("P(0) %.3f · когерентность %.3f · измерений %d".format(q.leftProbability,q.coherence,q.measurements),color=AX_GRAY,fontSize=12.sp)
+                        Row { Action("Измерить") { world.quantumMeasure() };Action("Суперпозиция") { world.quantumReset() } }
                     }
                     5 -> {
                         val life=s.civilization

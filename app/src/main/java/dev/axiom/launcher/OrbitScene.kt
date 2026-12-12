@@ -210,7 +210,7 @@ internal fun CosmicEnvironment(
         world.fieldFrame?.let { field ->
             if(!searching && field.size==48) {
                 if(lastField[0]!==field){fieldBitmap.setPixels(field.pixels,0,48,0,0,48,48);lastField[0]=field}
-                fieldPaint.alpha=(dim*if(lightPalette)160 else 220).toInt().coerceIn(0,255)
+                fieldPaint.alpha=(dim*(if(lightPalette)160 else 220)).toInt().coerceIn(0,255)
                 drawIntoCanvas{ canvas->canvas.nativeCanvas.drawBitmap(fieldBitmap,null,android.graphics.RectF(viewport.x(field.left),viewport.y(field.top),viewport.x(field.right),viewport.y(field.bottom)),fieldPaint) }
             }
         }

@@ -428,6 +428,9 @@ private fun ObservationPage(world:CosmicWorld,onLab:(LabKind)->Unit,onPersist:()
                     color=AX_GRAY,fontSize=11.sp,lineHeight=17.sp)
             } else Text("m = ${number(body.mass.toDouble())} · T ≈ ${number(body.temperature.toDouble(),0)} K",
                 color=AX_WHITE,fontSize=13.sp)
+            if(world.continuous) {
+                for((species,share) in world.bodyComposition[body.id].orEmpty())Text("$species · ${number(share*100,1)}%",color=AX_GRAY,fontSize=11.sp)
+            }
             if(primary!=null) {
                 val orbit=OrbitMechanics.orbit(body,primary,world.gravity)
                 Text("r = ${number(orbit.distance,3)} · v = ${number(orbit.speed,4)}",

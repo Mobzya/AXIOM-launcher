@@ -427,6 +427,13 @@ internal fun CosmicEnvironment(
             }
         }
         if (!searching) {
+            for(front in world.thermalFronts) {
+                val center=Offset(viewport.x(front.x),viewport.y(front.y))
+                val alpha=(.40f*(1-front.radius/1.8f)*dim).coerceIn(0f,.40f)
+                val color=if(lightPalette)Color(0xffaf693c) else Color(0xffffb67b)
+                val radius=front.radius*unit
+                if(radius>1f){drawCircle(color,radius,center,alpha=alpha*.26f,style=Stroke(5.dp.toPx()));drawCircle(color,radius,center,alpha=alpha,style=Stroke(1.dp.toPx()))}
+            }
             for (impact in world.collisionFlashes) {
                 val alpha = (1f - impact.age / .90f).coerceIn(0f, 1f) * impact.strength * dim
                 if (alpha <= 0f) continue

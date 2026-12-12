@@ -37,8 +37,8 @@ internal fun LivingWorld.advanceLife() {
     val before=civilization.reading.history
     val radius=max(1.0,packets.maxOfOrNull { max(abs(it.x),abs(it.y)) } ?: 1.0)
         .coerceAtMost(1e8).toFloat()+.5f
-    val hits=civilization.step((DT*6).toFloat(),bodies,gravity.toFloat(),if(gravityLearner.reading.samples>=24) gravityLearner.reading.gravity.toFloat().coerceIn(.25f,2.2f) else 1f,
-        radiation.doses,CivilizationConfig(),true,SpaceBounds(-radius,-radius,radius,radius))
+    val hits=civilization.step((DT*6).toFloat(),bodies,gravity.toFloat(),if(lifeLearning && gravityLearner.reading.samples>=24) gravityLearner.reading.gravity.toFloat().coerceIn(.25f,2.2f) else 1f,
+        radiation.doses,lifeConfig,lifeLearning,SpaceBounds(-radius,-radius,radius,radius))
     // Agent energy is an explicit external work source in the effective model.
     // No extra gravitational mass, no deletion or teleportation of the target.
     for(hit in hits) {

@@ -154,20 +154,24 @@ internal fun CosmicEnvironment(world: UniverseSession,cam: Camera,search: Boolea
         }
         world.frames.read { a,b ->
             layer.draw(drawContext.canvas.nativeCanvas,a,b,cam,size.width,size.height,dim,inspect,stamp)
-        }
-        val life=world.stats.civilization
+        val life=b.life
         val scale=size.minDimension*cam.zoom
         fun screen(x:Float,y:Float)=Offset(size.width*.5f+(x-cam.center.x)*scale,size.height*.5f+(y-cam.center.y)*scale)
         val ink=if(light) androidx.compose.ui.graphics.Color(0xff41665c) else androidx.compose.ui.graphics.Color(0xffa4e7cd)
-        if(world.stats.lifeEnabled) {
+        if(b.lifeEnabled) {
             for(c in life.colonies) world.stats.objects.firstOrNull { it.id==c.bodyId }?.let { obj ->
                 drawCircle(ink.copy(alpha=.65f*dim),radius=(obj.radius*scale+4).toFloat().coerceIn(5f,120f),center=screen(obj.x,obj.y),style=androidx.compose.ui.graphics.drawscope.Stroke(1.2f))
             }
             for(ship in life.ships) {
-                val pos=screen(ship.x,ship.y)
+                val old=if(a.world==b.world) a.life.ships.firstOrNull { it.id==ship.id } else null
+                val blend=((stamp-b.stamp).toFloat()/max(1L,b.stamp-a.stamp)).coerceIn(0f,1f)
+                val sx=if(old!=null) old.x+(ship.x-old.x)*blend else ship.x
+                val sy=if(old!=null) old.y+(ship.y-old.y)*blend else ship.y
+                val pos=screen(sx,sy)
                 drawCircle(ink.copy(alpha=.95f*dim),radius=2.7f,center=pos)
-                drawLine(ink.copy(alpha=.45f*dim),pos,screen(ship.x-ship.vx*.12f,ship.y-ship.vy*.12f),1.2f)
+                drawLine(ink.copy(alpha=.45f*dim),pos,screen(sx-ship.vx*.12f,sy-ship.vy*.12f),1.2f)
             }
+        }
         }
         if (!inspect && world.mathMoment.active) drawMathMoment(world.mathMoment,dim,formula)
     }

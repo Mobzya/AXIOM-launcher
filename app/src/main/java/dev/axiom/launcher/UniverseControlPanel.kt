@@ -52,7 +52,7 @@ internal fun BoxScope.UniverseControlPanel(world: UniverseSession,cam: Camera,cl
             Action("Закрыть",click=close)
         }
         Row(Modifier.horizontalScroll(rememberScrollState())) {
-            listOf("Мир","Время","Анализ","История","Материя","Жизнь","Наука").forEachIndexed { index,title ->
+            listOf("Мир","Время","Анализ","История","Материя","Жизнь","Наука","Объекты").forEachIndexed { index,title ->
                 Action(title,tab==index) { tab=index }
             }
         }
@@ -145,6 +145,24 @@ internal fun BoxScope.UniverseControlPanel(world: UniverseSession,cam: Camera,cl
                             for(nature in listOf(CelestialNature.BLACK_HOLE,CelestialNature.NEUTRON_STAR,CelestialNature.WHITE_DWARF))
                                 Action(nature.title) { world.createCompact(nature,cam.center.x,cam.center.y,compactMass,velocity) }
                         }
+                    }
+                    7 -> {
+                        var recipe by remember { mutableStateOf(BodyRecipe.ROCKY) }
+                        var launch by remember { mutableStateOf(LaunchStyle.ORBIT) }
+                        val limit=(50.0-s.mass).toFloat().coerceIn(.02f,40f)
+                        var amount by remember { mutableFloatStateOf(1f) }
+                        Text("Создание объекта в текущем мире",color=AX_WHITE)
+                        Text("Переместите камеру к свободному месту. Существующая вселенная сохраняется.",color=AX_GRAY,fontSize=12.sp)
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            for(item in BodyRecipe.entries) Action(item.title,item==recipe) { recipe=item;amount=item.mass.coerceIn(.02f,limit) }
+                        }
+                        Text(recipe.description,color=AX_GRAY,fontSize=12.sp)
+                        Text("Масса %.3f · свободно %.2f".format(amount.coerceAtMost(limit),limit),color=AX_WHITE)
+                        Slider(amount.coerceIn(.02f,limit),{ amount=it },valueRange=.02f..maxOf(.021f,limit))
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            for(style in LaunchStyle.entries) Action(style.title,style==launch) { launch=style }
+                        }
+                        Action("Создать объект") { world.createRecipe(recipe,cam.center.x,cam.center.y,amount.coerceAtMost(limit),launch) }
                     }
                     6 -> {
                         val l=s.learning;val q=s.quantum

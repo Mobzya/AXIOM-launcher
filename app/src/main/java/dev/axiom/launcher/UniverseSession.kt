@@ -270,6 +270,19 @@ internal class UniverseSession(dir: File) {
         archives = store.catalog()
     }
 
+    fun createCompact(nature:CelestialNature,x:Float,y:Float,mass:Float,velocity:Float) = command {
+        require(nature in listOf(CelestialNature.BLACK_HOLE,CelestialNature.NEUTRON_STAR,CelestialNature.WHITE_DWARF))
+        require(mass.isFinite() && mass in .6f..5f && w.packets.sumOf { it.mass }+mass<=50 && w.packets.size<4800 && w.nextPacket<16_000_000)
+        require(w.packets.count { it.isCompact }<64 && w.packets.none { hypot(it.x-x,it.y-y)<it.radius+.02 }) { "Выберите свободную точку" }
+        val before=energy()
+        val m=mass.toDouble();val mix=DoubleArray(MatterMaterial.entries.size).also { it[MatterMaterial.IRON.ordinal]=m }
+        val core=Packet(w.nextPacket++,x.toDouble(),y.toDouble(),velocity.toDouble(),0.0,m,m*.0005,MatterMaterial.IRON,
+            owner=w.nextBody++,streak=3,compact=nature,mixture=mix)
+        w.packets.add(core);engine=Dynamics(w)
+        w.work+=energy()-before
+        w.record("Внешнее создание · ${nature.title} · AX-${core.owner}")
+        rememberTick();dirty=true;save()
+    }
     fun intervene(action: String, x: Float, y: Float, species: MatterMaterial, amount: Float,
                   heat: Float, velocity: Float) = command {
         val before = energy()

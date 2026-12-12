@@ -8,7 +8,10 @@ internal data class SurfaceReading(
     val connectedMass: Double,
     val gasMass: Double,
     val detachedMass: Double,
-    val radius: Double
+    val radius: Double,
+    val orbitingMass: Double = 0.0,
+    val innerOrbit: Double = 0.0,
+    val outerOrbit: Double = 0.0
 )
 
 /** Connected components of condensed packets with near-contact separation.

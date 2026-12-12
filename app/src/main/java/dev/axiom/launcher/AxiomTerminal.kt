@@ -130,7 +130,7 @@ internal fun AxiomTerminal(
             is AxCommand.Rewind -> {
                 append(if (onRewind(parsed.seconds))
                     "Вселенная перемотана на ${parsed.seconds} секунд ✓"
-                    else "Недостаточно кадров для повтора")
+                    else "Перемотка недоступна в текущем мире")
             }
             is AxCommand.Theme -> {
                 onThemeMode(parsed.mode)
@@ -290,7 +290,7 @@ internal fun AxiomTerminal(
                     "lab wave","lab neural","lab life","lab julia",
                     "lab lorenz","lab pendulum","lab reaction",
                     "speed 0.5","speed 1","pause","resume",
-                    "rewind 3","spawn binary","theme auto",
+                    "spawn binary","theme auto",
                     "event encounter","event reaction","model transformer"
                 )
                 options.filter { it.startsWith(command.trim(),ignoreCase=true) }

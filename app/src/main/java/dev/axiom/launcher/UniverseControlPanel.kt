@@ -1,6 +1,11 @@
 package dev.axiom.launcher
 
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -30,6 +35,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -382,7 +388,12 @@ private fun ObservationPage(world:CosmicWorld,onLab:(LabKind)->Unit,onPersist:()
         FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
             for(mode in ScienceField.entries)Choice(mode.title,world.scienceField==mode){world.selectScienceField(mode)}
         }
-        Text("Карта рассчитывается на сетке 48×48; масштаб экрана не меняется. Яркость относительная.",color=AX_GRAY,fontSize=11.sp)
+        val description = when (world.scienceField) {
+            ScienceField.GAS_PRESSURE -> "Оценка давления по тепловой энергии газа на единицу площади. Яркость относительная."
+            ScienceField.FLOW -> "Средняя скорость пакетов в ячейке с учётом их массы."
+            else -> "Сетка 48×48. Яркость показывает относительную величину."
+        }
+        Text(description,color=AX_GRAY,fontSize=11.sp)
     }
     if(world.continuous)NoteCard("Биосферы · магнитная защита · зонды") {
         val d=world.discoveries
@@ -432,6 +443,10 @@ private fun ObservationPage(world:CosmicWorld,onLab:(LabKind)->Unit,onPersist:()
                 world.surfaceReadings[body.id]?.let { surface ->
                     if (surface.connectedMass > 0) {
                         Text("Связная поверхность · ${number(surface.connectedMass, 3)} m · r ≈ ${number(surface.radius, 3)}",
+                            color=AX_LILAC,fontSize=11.sp)
+                    }
+                    if (surface.orbitingMass > 0) {
+                        Text("На орбите · ${number(surface.orbitingMass, 3)} m · r ${number(surface.innerOrbit, 3)}–${number(surface.outerOrbit, 3)}",
                             color=AX_LILAC,fontSize=11.sp)
                     }
                     if (surface.detachedMass > 0 || surface.gasMass > 0) {
@@ -688,6 +703,41 @@ private fun PersistentWorldPage(world:CosmicWorld) {
     val scope=androidx.compose.runtime.rememberCoroutineScope()
     var confirm by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var documentStatus by remember { mutableStateOf("") }
+    var pendingImport by remember { mutableStateOf<ObservatorySnapshot?>(null) }
+    val resolver = LocalContext.current.contentResolver
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            try {
+                withContext(Dispatchers.IO) {
+                    checkNotNull(resolver.openOutputStream(uri)).use(world::exportWorld)
+                }
+                documentStatus = "Копия мира сохранена в файл"
+            } catch (e: java.io.IOException) {
+                documentStatus = "Не удалось записать копию мира"
+            } catch (e: IllegalStateException) {
+                documentStatus = "Текущий мир недоступен для экспорта"
+            } finally {
+                busy = false
+            }
+        }
+    }
+    val importDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            try {
+                pendingImport = withContext(Dispatchers.IO) {
+                    checkNotNull(resolver.openInputStream(uri)).use(ObservatoryCodec::read)
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                documentStatus = "Не удалось прочитать файл мира"
+            } finally {
+                busy = false
+            }
+        }
+    }
     SectionIntro("Живая вселенная","Фиксированный экран · один мир до ручного перезапуска.")
     // Primary actions above fold, not below four tall telemetry cards.
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -704,4 +754,36 @@ private fun PersistentWorldPage(world:CosmicWorld) {
         confirmButton={TextButton(onClick={confirm=false;busy=true;scope.launch{try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){world.reset()}}finally{busy=false}}}){Text("Создать")}},
         dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
     Text(world.saveMessage,color=AX_GRAY,fontSize=12.sp)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(enabled = !busy, onClick = { export.launch("axiom-${world.worldId.take(8)}.ax27") },
+            modifier = Modifier.weight(1f)) { Text("Экспорт мира", fontSize = 12.sp) }
+        OutlinedButton(enabled = !busy, onClick = { importDocument.launch(arrayOf("*/*")) },
+            modifier = Modifier.weight(1f)) { Text("Импорт мира", fontSize = 12.sp) }
+    }
+    if (documentStatus.isNotEmpty()) Text(documentStatus, color = AX_GRAY, fontSize = 12.sp)
+    pendingImport?.let { snapshot ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("Загрузить мир из файла?") },
+            text = { Text("Мир ${snapshot.id.take(8)} станет текущим. Для прежнего мира сохранится резервная копия.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingImport = null
+                    busy = true
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { world.importWorld(snapshot) }
+                            documentStatus = ""
+                        } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            documentStatus = "Не удалось загрузить мир"
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }) { Text("Загрузить") }
+            },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Отмена") } }
+        )
+    }
 }

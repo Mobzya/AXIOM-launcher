@@ -76,6 +76,18 @@ internal object ObservatoryCodec {
         val payload=bytes.toByteArray();require(payload.size<LIMIT)
         return ByteArrayOutputStream().also { b->DataOutputStream(b).use {it.writeLong(CRC32().apply {update(payload)}.value);it.write(payload)} }.toByteArray()
     }
+    fun read(input: InputStream): ObservatorySnapshot {
+        val bytes = ByteArrayOutputStream()
+        val buffer = ByteArray(16_384)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            require(bytes.size() + count <= LIMIT) { "Файл мира слишком большой" }
+            bytes.write(buffer, 0, count)
+        }
+        return decode(bytes.toByteArray())
+    }
+
     fun decode(bytes:ByteArray):ObservatorySnapshot {
         require(bytes.size in 24..LIMIT)
         return DataInputStream(ByteArrayInputStream(bytes)).use { i -> with(i) {
@@ -154,6 +166,15 @@ internal class ObservatoryStore(private val dir:File) {
         if(!active.exists() || active.readText()!=s.id)atomic(active,s.id.toByteArray())
         lastWritten=order;return true
     }
+    @Synchronized fun replaceCurrent(incoming: ObservatorySnapshot, previous: ObservatorySnapshot?) {
+        check(dir.isDirectory || dir.mkdirs())
+        if (previous != null) {
+            val recovery = if (incoming.id == previous.id) File(dir, "previous-world.bak") else file(previous.id)
+            atomic(recovery, ObservatoryCodec.encode(previous))
+        }
+        check(save(incoming))
+    }
+
     @Synchronized fun open():ObservatorySnapshot? = if(active.exists()) load(active.readText()) else null
     @Synchronized fun load(id:String):ObservatorySnapshot {val f=file(id);require(f.length() in 24..2_000_000);return ObservatoryCodec.decode(f.readBytes())}
     @Synchronized fun archiveIds():List<String> = dir.listFiles()?.filter {it.extension=="ax27"}?.sortedByDescending {it.lastModified()}?.map {it.nameWithoutExtension} ?: emptyList()

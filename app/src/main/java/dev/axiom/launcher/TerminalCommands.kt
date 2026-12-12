@@ -47,7 +47,7 @@ internal fun parseAxCommand(input: String): AxCommand {
             "help · ls · find <имя> · open <имя>\n" +
             "calc <выражение> · gravity <0.25..2.2>\n" +
             "physics · fps · spawn · binary · reset · battery · clock\n" +
-            "speed <0|.25|.5|1|2> · pause · resume · rewind [1..8]\n" +
+            "speed <0|.25|.5|1|2> · pause · resume\n" +
             "lab <wave|neural|life|julia|lorenz|pendulum|...>\n" +
             "theme <dark|light|auto> · field · event · depth\n" +
             "note <текст> · notes · wifi · bluetooth\n" +

@@ -1531,6 +1531,22 @@ internal class CosmicWorld(
             archiveIds=disk.archiveIds().filter{it!=worldId};saveMessage="Мир сохранён";true
         } catch(e:Exception){saveMessage="Ошибка сохранения: ${e.message}";false}
     }
+    fun exportWorld(output: java.io.OutputStream) {
+        val snapshot = synchronized(this) {
+            check(canSave) { "Текущий мир не прошёл проверку" }
+            captureWorld()
+        }
+        output.write(ObservatoryCodec.encode(snapshot))
+    }
+
+    @Synchronized fun importWorld(snapshot: ObservatorySnapshot) {
+        val disk = checkNotNull(store)
+        disk.replaceCurrent(snapshot, if (canSave) captureWorld() else null)
+        restoreWorld(snapshot)
+        canSave = true
+        saveMessage = "Мир загружен из файла"
+    }
+
     private fun restoreWorld(s:ObservatorySnapshot) {
         resetSystems();worldId=s.id;worldSeed=s.seed;elapsed=s.elapsed;timeScale=s.speed;idSequence=s.nextBody;eventSerial=s.eventSerial
         gravity=s.gravity;sand.configureGravity(gravity);sand.restore(s.particles);bodies=s.bodies;previousBodies=bodies

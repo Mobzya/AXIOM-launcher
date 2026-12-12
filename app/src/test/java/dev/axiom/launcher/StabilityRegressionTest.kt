@@ -65,6 +65,64 @@ class StabilityRegressionTest {
             assertEquals(current.id,store.open()!!.id)
         }finally{dir.deleteRecursively()}
     }
+    @Test fun exportedWorldRestoresCurrentStateAndPreservesPreviousWorld() {
+        val dir = Files.createTempDirectory("axiom-portable-world").toFile()
+        try {
+            val sourceStore = ObservatoryStore(dir.resolve("source"))
+            val targetStore = ObservatoryStore(dir.resolve("target"))
+            val original = CosmicWorld(store = sourceStore)
+            val target = CosmicWorld(store = targetStore)
+            val previousId = target.worldId
+            repeat(14) { original.step(1f / 60) }
+            val content = java.io.ByteArrayOutputStream().also(original::exportWorld).toByteArray()
+            val portable = ObservatoryCodec.read(content.inputStream())
+            val beforeImport = targetStore.nextSequence()
+            val old = targetStore.open()!!
+            target.importWorld(portable)
+            assertEquals(original.worldId, target.worldId)
+            assertEquals(original.elapsed, target.elapsed, 0f)
+            assertEquals(original.sand.totals().mass, target.sand.totals().mass, 0.0)
+            assertEquals(previousId, targetStore.load(previousId).id)
+            assertFalse(targetStore.save(old, beforeImport))
+            val corrupted = content.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
+            assertTrue(runCatching { ObservatoryCodec.read(corrupted.inputStream()) }.isFailure)
+            assertEquals(portable.id, targetStore.open()!!.id)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun gasPressureAndFlowMapsUseMeasuredState() {
+        val rock = SandGrain(1, .2f, .5f, 0f, 0f, .02f, .00001, MatterMaterial.ROCK)
+        val gas = SandGrain(2, .8f, .5f, .1f, 0f, .01f, .00001, MatterMaterial.METHANE)
+        val sampler = ScienceFields()
+        for (mode in listOf(ScienceField.FLOW, ScienceField.GAS_PRESSURE)) {
+            val result = sampler.sample(mode, listOf(rock, gas), emptyList(), emptyList(), SpaceBounds(), 1f)!!
+            val rockPixel = (result.size / 2) * result.size + (.2 * result.size).toInt()
+            val gasPixel = (result.size / 2) * result.size + (.8 * result.size).toInt()
+            assertEquals(0, result.pixels[rockPixel] ushr 24)
+            assertTrue(result.pixels[gasPixel] ushr 24 > 0)
+        }
+    }
+
+    @Test fun occultationReducesStellarHeatingWithoutAddingEnergy() {
+        val star = CelestialBody(1, 8, 8f, 1f, .22f, .5f, 0f, 0f, temperature = 6200f,
+            stellarClass = StellarClass.STAR)
+        val world = CelestialBody(2, 2, 1f, 1f, .78f, .5f, 0f, 0f, temperature = 90f)
+        fun after(blockerY: Float): Double {
+            val blocker = CelestialBody(3, 2, 3f, 1f, .5f, blockerY, 0f, 0f)
+            val u = AstronomicalUniverse().apply { continuumPhysics = true; advancedMatter = true }
+            u.seed(star, 60)
+            u.seed(world, 60)
+            u.seed(blocker, 60)
+            val before = u.totals().internal
+            u.exchangeStellarRadiation(listOf(star, world, blocker), 1f)
+            assertEquals(before, u.totals().internal + u.radiatedHeat, 1e-9)
+            return u.grains.filter { it.owner == world.id }.sumOf { it.heat }
+        }
+        assertTrue(after(.5f) < after(.65f))
+    }
+
     @Test fun boundedRuntimeAndFiniteState() {
         for(requested in listOf(120,700)){
             val a=AstronomicalUniverse().apply{continuumPhysics=true;advancedMatter=true;updateMode(MatterMode.DETAILED)}

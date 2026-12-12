@@ -31,6 +31,8 @@ class PlanetFormationTest {
             it.owner < 0 && hypot(it.x - .5f, it.y - .5f) > formed.r90 * 2
         })
         assertTrue("Ring must retain its orbital momentum", formed.angular > .003)
+        val orbit = ring.surfaceReadings.getValue(1)
+        assertTrue("The ring is measured separately", orbit.orbitingMass > .45 && orbit.innerOrbit > 2 * orbit.radius)
     }
 
     @Test fun morphologyIsRepeatableAcrossSeeds() {

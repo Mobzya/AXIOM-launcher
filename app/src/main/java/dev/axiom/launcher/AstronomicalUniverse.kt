@@ -254,7 +254,8 @@ internal class AstronomicalUniverse {
         var mass=0.0;var heat=0.0
         var write=0
         for(read in grains.indices) {
-            val p=grains[read];val radius=p.collisionRadius.toFloat()
+            val p = grains[read]
+            val radius = worldContactRadius(p).toFloat()
             if(p.x+radius<bounds.left || p.x-radius>bounds.right || p.y+radius<bounds.top || p.y-radius>bounds.bottom) {
                 mass+=p.mass;heat+=p.heat
             } else {if(write!=read)grains[write]=p;write++}
@@ -263,6 +264,10 @@ internal class AstronomicalUniverse {
         if(mass>0)buildCenters()
         return mass to heat
     }
+
+    private fun worldContactRadius(p: SandGrain): Double =
+        if (!continuumPhysics || (centralRadius[p.owner] == .003 && centersById[p.owner]?.count == 1))
+            p.collisionRadius else p.packingRadius
 
     fun clear() {
         grains.clear()
@@ -1004,15 +1009,26 @@ internal class AstronomicalUniverse {
         for(body in bodies) {
             if(body.stellarClass!=StellarClass.PLANET || body.nature!=CelestialNature.ORDINARY)continue
             val owner=centersById[body.id]?.takeIf {it.mass>0} ?: continue
-            val source=sources.maxByOrNull {
-                it.mass*(it.temperature/5000.0).let {v->v*v*v*v}/
-                    ((it.x-body.x)*(it.x-body.x)+(it.y-body.y)*(it.y-body.y)+.0001)
+            var source: CelestialBody? = null
+            var luminosity = 0.0
+            var strongestFlux = 0.0
+            for (star in sources) {
+                val dx = star.x - body.x
+                val dy = star.y - body.y
+                val relativeTemp = star.temperature / 5000.0
+                val light = star.mass / 9.0 * relativeTemp * relativeTemp * relativeTemp * relativeTemp
+                val visible = if (continuumPhysics) visibleStarlight(star, body, bodies) else 1.0
+                val flux = light * visible / (dx * dx + dy * dy + .0001)
+                if (flux > strongestFlux) {
+                    source = star
+                    luminosity = light * visible
+                    strongestFlux = flux
+                }
             }
-            val equilibrium=if(source==null)70.0 else {
-                val distance=hypot(body.x-source.x,body.y-source.y).coerceAtLeast(.025f)
-                val luminosity=(source.mass/9.0)*(source.temperature/5000.0).let {it*it*it*it}
-                (288*Math.pow(luminosity.coerceAtLeast(.0001),.25)*sqrt(.235/distance)*
-                    body.climateFactor.coerceIn(.3f,2f)).coerceIn(70.0,2200.0)
+            val equilibrium = if (source == null) 70.0 else {
+                val distance = hypot(body.x - source.x, body.y - source.y).coerceAtLeast(.025f)
+                (288 * Math.pow(luminosity.coerceAtLeast(.0001), .25) * sqrt(.235 / distance) *
+                    body.climateFactor.coerceIn(.3f, 2f)).coerceIn(70.0, 2200.0)
             }
             val delta=(owner.mass*.000001*equilibrium-owner.heat)*fraction
             if(delta<0) {
@@ -1033,6 +1049,34 @@ internal class AstronomicalUniverse {
             if(delta>=0)p.heat+=delta*p.mass/owner.mass
             else p.heat=(p.heat*(1+delta/owner.heat.coerceAtLeast(1e-30))).coerceAtLeast(0.0)
         }
+    }
+
+    /** Geometric, disc-averaged attenuation in the simulation plane. */
+    private fun visibleStarlight(source: CelestialBody, target: CelestialBody, bodies: List<CelestialBody>): Double {
+        val x = (target.x - source.x).toDouble()
+        val y = (target.y - source.y).toDouble()
+        val distance2 = x * x + y * y
+        if (distance2 < 1e-8) return 1.0
+        val distance = sqrt(distance2)
+        val sourceRadius = structureRadius(source)
+        val targetRadius = surfaceReadings[target.id]?.radius ?: structureRadius(target).toDouble()
+        var transmission = 1.0
+        for (blocker in bodies) {
+            if (blocker.id == source.id || blocker.id == target.id || blocker.stellarClass != StellarClass.PLANET) continue
+            val dx = blocker.x - source.x
+            val dy = blocker.y - source.y
+            val t = (dx * x + dy * y) / distance2
+            if (t <= 0 || t >= 1) continue
+            val reading = surfaceReadings[blocker.id]
+            // Gas or detached particles do not cast an opaque planetary shadow.
+            if (reading != null && reading.connectedMass < blocker.mass * .5) continue
+            val radius = reading?.radius ?: structureRadius(blocker).toDouble()
+            val offset = abs(dx * y - dy * x) / distance
+            val beam = (sourceRadius * (1 - t) + targetRadius * t).coerceAtLeast(.001)
+            val overlap = (min(beam, offset + radius) - max(-beam, offset - radius)).coerceAtLeast(0.0)
+            transmission *= 1.0 - overlap / (2 * beam)
+        }
+        return transmission
     }
 
     private fun stiffness(material: MatterMaterial): Double = when (material) {
@@ -1501,7 +1545,7 @@ internal class AstronomicalUniverse {
                 p.y = (p.y+p.vy*h).toFloat()
                 travel = max(travel, max(abs(p.x - startX[i]), abs(p.y - startY[i])))
                 if (walls) {
-                    val r = p.collisionRadius.toFloat()
+                    val r = worldContactRadius(p).toFloat()
                     if (p.x < bounds.left+r && p.vx < 0f) {
                         p.x = 2*(bounds.left+r)-p.x; p.vx = -p.vx
                         interruptedPath[i] = true
@@ -1520,7 +1564,7 @@ internal class AstronomicalUniverse {
                     }
                 }
                 if(walls || clockOnly) {
-                    val r=p.collisionRadius.toFloat()
+                    val r = worldContactRadius(p).toFloat()
                     clock?.collide(p.x,p.y,p.vx,p.vy,r)?.let {
                         p.x=it.x;p.y=it.y;p.vx=it.vx;p.vy=it.vy
                         interruptedPath[i] = true
@@ -1654,7 +1698,7 @@ internal class AstronomicalUniverse {
             if (specificEnergy < 0 && angular * angular <= 1.5 * surfaceAngular2 &&
                 c.mass > (captures[looseIndex]?.mass ?: 0.0)) captures[looseIndex] = c
         }
-        surfaceReadings = surfaceContacts.readings(grains)
+        surfaceReadings = measureOrbits(surfaceContacts.readings(grains), mergeable, captures.keys)
         for ((i, c) in captures) grains[i].owner = c.id
         val boundContacts = bridges.filter { (pair, count) ->
             if (count < 3) return@filter false
@@ -1704,8 +1748,8 @@ internal class AstronomicalUniverse {
             group.area += radius * radius
         }
         val newborns = ArrayList<CelestialBody>()
-        for ((root, group) in groups.entries.sortedByDescending { it.value.mass }) {
-            if (group.count < 16 || group.mass < .05) continue
+        val candidates = groups.entries.filter { it.value.count >= 16 && it.value.mass >= .05 }
+        for ((root, group) in candidates.sortedByDescending { it.value.mass }) {
             val radius = sqrt(group.area / .72)
             val speed2 = (group.vx * group.vx + group.vy * group.vy) / (group.mass * group.mass)
             val kinetic = group.kinetic - .5 * group.mass * speed2
@@ -1724,6 +1768,63 @@ internal class AstronomicalUniverse {
             if (retained.size + newborns.size >= maxBodies) break
         }
         return retained + newborns
+    }
+
+    /** Count orbiting grains separately, using the external softened potential.
+     * Each free grain contributes to its strongest qualifying host. */
+    private fun measureOrbits(surfaces: Map<Int, SurfaceReading>, hosts: Set<Int>,
+        incoming: Set<Int>): Map<Int, SurfaceReading> {
+        val candidates = centers.filter { c ->
+            c.id in hosts && (surfaces[c.id]?.connectedMass ?: 0.0) > max(.05, .6 * c.mass)
+        }
+        if (candidates.isEmpty()) return surfaces
+        val orbits = HashMap<Int, OrbitReading>()
+        for (i in grains.indices) {
+            val p = grains[i]
+            if (p.owner >= 0 || p.material.gas || i in incoming) continue
+            var best = 0.0
+            var host = -1
+            var distance = 0.0
+            for (c in candidates) {
+                val reference = surfaces.getValue(c.id).radius
+                val dx = p.x - c.x
+                val dy = p.y - c.y
+                val r2 = dx * dx + dy * dy
+                val inner = 1.45 * reference
+                val outer = 8 * reference
+                if (r2 < inner * inner || r2 > outer * outer) continue
+                val vx = p.vx - c.vx
+                val vy = p.vy - c.vy
+                val softened2 = r2 + orbitalSoft2
+                val mu = gConstant * currentGravity * c.mass
+                val potential = mu / sqrt(softened2)
+                val binding = potential - .5 * (vx * vx + vy * vy)
+                val angular = dx * vy - dy * vx
+                val circularAngular2 = potential * r2 * r2 / softened2
+                if (binding > best && angular * angular >= .55 * circularAngular2) {
+                    best = binding
+                    host = c.id
+                    distance = sqrt(r2)
+                }
+            }
+            if (host < 0) continue
+            val orbit = orbits.getOrPut(host) { OrbitReading() }
+            orbit.mass += p.mass
+            orbit.inner = min(orbit.inner, distance)
+            orbit.outer = max(orbit.outer, distance)
+        }
+        if (orbits.isEmpty()) return surfaces
+        return surfaces.mapValues { (id, surface) ->
+            val orbit = orbits[id]
+            if (orbit == null) surface else surface.copy(orbitingMass = orbit.mass,
+                innerOrbit = orbit.inner, outerOrbit = orbit.outer)
+        }
+    }
+
+    private class OrbitReading {
+        var mass = 0.0
+        var inner = Double.POSITIVE_INFINITY
+        var outer = 0.0
     }
 
     private class FormationGroup {

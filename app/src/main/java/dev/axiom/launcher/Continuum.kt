@@ -149,6 +149,7 @@ internal class Continuum(val w: LivingWorld, val grid: Neighbors) {
                 val q = min(.1*a.heat,dt*power)
                 a.heat -= q
                 w.emitted += q
+                w.radiation.emitted(a,q)
                 a.x += .5*dt*a.vx
                 a.y += .5*dt*a.vy
             }

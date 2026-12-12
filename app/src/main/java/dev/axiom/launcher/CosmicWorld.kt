@@ -297,7 +297,7 @@ internal class CosmicWorld(
         motion: Boolean = reducedMotion, maths: Boolean = ambientMath,
         ml: Boolean = learningEnabled) {
         if (events && !automaticEvents) scheduleOrdinaryEvent()
-        automaticEvents = events && !continuous; showTrails = trails; showVectors = vectors
+        automaticEvents = events; showTrails = trails; showVectors = vectors
         reducedMotion = motion; ambientMath = maths; learningEnabled = ml
         if (!trails) this.trails = emptyMap()
         if (!ml) { learner = GravityLearner(); learning = LearningReading() }
@@ -1458,7 +1458,7 @@ internal class CosmicWorld(
     fun step(dt: Float, maxSubsteps:Int=12, budgetNanos:Long=Long.MAX_VALUE) {
         if (!dt.isFinite() || dt <= 0f || timeScale == 0f) return
         val startedAt = System.nanoTime()
-        if(!continuous) extremes.advance(dt.coerceAtMost(.1f),automaticEvents && rareCatastrophes,catastropheRate,
+        if(automaticEvents) extremes.advance(dt.coerceAtMost(.1f),automaticEvents && rareCatastrophes,catastropheRate,
             episode.kind==CosmicEventKind.QUIET && !mathMoment.active)?.let {
             trigger(it,CosmicEventIntensity.CATASTROPHIC)
         }
@@ -1590,14 +1590,14 @@ internal class CosmicWorld(
                 episode = CosmicEpisode()
                 // Next start was scheduled when this episode began.
             } else episode = active.copy(age = active.age + h)
-        } else if (!continuous && automaticEvents && !mathMoment.active && elapsed >= eventAt) {
+        } else if (automaticEvents && !mathMoment.active && elapsed >= eventAt) {
             trigger(chooseEvent(), chooseIntensity())
         }
 
         // New matter enters only through a visibly incoming, independent
         // spherical cluster. This is deliberately infrequent and separate
         // from collisions, which conserve the total number of grains.
-        if (!continuous && automaticEvents && (preset == CosmicPreset.DEEP_SPACE ||
+        if (automaticEvents && (preset == CosmicPreset.DEEP_SPACE ||
             preset == CosmicPreset.PROTOPLANETARY) &&
             elapsed >= spawnAt) {
             spawnAt = elapsed + 92f + random.nextFloat() * 64f

@@ -47,6 +47,25 @@ class ContinuumPhysicsTest {
         assertEquals(before.momentumX,after.momentumX,1e-7)
         assertEquals(before.momentumY,after.momentumY,1e-7)
     }
+    @Test fun boundGravityUsesRealMassAndReciprocalForces() {
+        val p=listOf(grain(1,.48f,.5f,.03f,owner=1),grain(2,.52f,.5f,.06f,owner=1))
+        val x=DoubleArray(2);val y=DoubleArray(2)
+        val energy=BoundGravity().evaluate(p,intArrayOf(0,1),2,OrbitMechanics.G,.5,.5,.03,x,y)
+        assertTrue(x[0]>0 && x[1]<0 && energy<0)
+        assertEquals(0.0,p.indices.sumOf{p[it].mass*x[it]},1e-12)
+        assertEquals(2.0,x[0]/-x[1],1e-10)
+    }
+    @Test fun pulseCannotCreateHeat() {
+        val sand=AstronomicalUniverse()
+        sand.grains.add(grain(1,.5f,.5f,heat=.002))
+        sand.grains.add(grain(2,.55f,.5f,heat=.0001))
+        val before=sand.totals().internal
+        val front=sand.emitThermalFront(.5f,.5f)!!
+        assertEquals(before,sand.totals().internal+front.energy,1e-12)
+        val next=sand.advanceThermalFront(front,.4f)!!
+        assertEquals(before,sand.totals().internal+next.energy+sand.radiatedHeat,1e-12)
+        assertTrue(sand.grains[1].heat>.0001)
+    }
     @Test fun randomStateRoundTrip() {
         val random=WorldRandom(87)
         repeat(21){random.nextInt()}

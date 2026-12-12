@@ -146,7 +146,7 @@ internal fun CosmicEnvironment(
             val heavy = interacting || reducedPower || world.maxBodies >= 40 ||
                 world.matterMode == MatterMode.DETAILED
             val physicsPeriod = if (heavy) 33_333_333L else 16_666_667L
-            launch(Dispatchers.Default) {
+            if(!world.continuous) launch(Dispatchers.Default) {
                 var lastPhysics = System.nanoTime()
                 while (isActive) {
                     val start = System.nanoTime()

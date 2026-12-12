@@ -533,7 +533,7 @@ private fun EnvironmentPage(world:CosmicWorld,onPersist:()->Unit) {
     },valueRange=12f..64f,steps=51)
     Text("Снижение лимита сохраняет уже существующее вещество.",color=AX_GRAY,fontSize=11.sp)
     if(!world.continuous) Action("Нагрузочная сцена · 4600 частиц") {world.populateStressScene(4600);onPersist()}
-    Text("Последний расчёт · ${number(world.physicsCostMs.toDouble(),1)} мс. Частота зависит от нагрузки и телефона.",
+    Text("Расчёт · ${number(world.physicsCostMs.toDouble(),1)} мс · гравитация ${number(world.gravityCostMs.toDouble(),1)} · контакты ${number(world.contactCostMs.toDouble(),1)} мс. Частота зависит от телефона.",
         color=AX_GRAY,fontSize=11.sp,lineHeight=17.sp)
     var message by remember { mutableStateOf("") }
     if(!world.continuous) Action("↶  Вернуться на 3 секунды") {

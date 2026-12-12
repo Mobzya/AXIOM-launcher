@@ -36,6 +36,19 @@ class CollisionAndStellarRegressionTest {
         assertEquals(before.kinetic+before.internal,after.kinetic+after.internal,1e-9)
     }
 
+    @Test fun expandingCompressedPacketsUseTheirOwnThermalEnergy() {
+        val a = AstronomicalUniverse().apply { continuumPhysics = true }
+        a.grains.add(grain(1, .499f, .5f, 1, heat = .00002))
+        a.grains.add(grain(2, .501f, .5f, 1, heat = .00001))
+        val before = a.totals()
+        a.step(1f / 60, 0f)
+        val after = a.totals()
+        assertTrue(after.kinetic > before.kinetic)
+        assertTrue(after.internal < before.internal)
+        assertEquals(before.kinetic + before.internal, after.kinetic + after.internal, 1e-10)
+        assertEquals(before.momentumX, after.momentumX, 1e-9)
+    }
+
     @Test fun thermalFrontCannotExceedImpactEnergyBudget() {
         val a=AstronomicalUniverse()
         a.grains.add(grain(1,.5f,.5f,1,heat=.4))

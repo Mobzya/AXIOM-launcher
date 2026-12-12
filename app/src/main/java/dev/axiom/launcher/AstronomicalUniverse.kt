@@ -1246,7 +1246,7 @@ internal class AstronomicalUniverse {
         val sweep = travel >= .00032f
         val sweepSpeedFactor = .35 / (h * h)
         val reach = maxContactRange + travel * 2f
-        val useFringe = reach > contactSize
+        val useFringe = reach > contactSize && (!continuumPhysics || sweep)
         val fastCloud = travel > contactSize
         val offsetLimit = if (useFringe) contactOffsets.size else 18
         val stickingDamping = 1.0 - kotlin.math.exp(-.72 * h)
@@ -1361,7 +1361,7 @@ internal class AstronomicalUniverse {
                         // this propagates support through neighbors over time.
                         val support = if (continuumPhysics && fraction == 1.0 &&
                             !p.material.gas && !q.material.gas)
-                            ((radii * .99 - r) * .24 / h).coerceIn(0.0, .055) else 0.0
+                            ((radii * .99 - r) * .27 / h).coerceIn(0.0, .055) else 0.0
                         val quietSurface=continuumPhysics && p.owner>=0 && p.owner==q.owner && !p.material.gas && !q.material.gas && radii-r<radii*.025 && abs(closing)<.025
                         val contactSupport=if(quietSurface)0.0 else support
                         if (closing < contactSupport) {
@@ -1381,19 +1381,32 @@ internal class AstronomicalUniverse {
                                 p.material.gas && q.material.gas -> .54
                                 else -> .19
                             }
-                            // Positional packing handles penetration; a velocity bias must
-                            // never create normal kinetic energy from a stationary contact.
-                            val restitution=if(quietSurface)e*.30 else e
-                            val outgoing=if(continuumPhysics)max(-restitution*closing,contactSupport).coerceIn(closing.coerceAtLeast(0.0),abs(closing)) else max(-e*closing,support)
-                            val impulse = (outgoing - closing) / (invA + invB)
-                            p.vx = (p.vx-impulse*invA*nx).toFloat()
-                            p.vy = (p.vy-impulse*invA*ny).toFloat()
-                            q.vx = (q.vx+impulse*invB*nx).toFloat()
-                            q.vy = (q.vy+impulse*invB*ny).toFloat()
-                            val converted = (.5 * (closing * closing - outgoing * outgoing) /
-                                (invA + invB)).coerceAtLeast(0.0)
-                            p.heat += converted*.5
-                            q.heat += converted*.5
+                            val restitution = if (quietSurface) e * .30 else e
+                            val inverseMass = invA + invB
+                            val normalEnergy = .5 * closing * closing / inverseMass
+                            val requested = max(-restitution * closing, contactSupport)
+                            val reserve = p.heat + q.heat
+                            // Compressed matter can do work on expansion, but
+                            // its normal impulse must pay for that kinetic energy.
+                            val outgoing = if (requested > abs(closing) && continuumPhysics) {
+                                val maximum = sqrt((normalEnergy + reserve * .04) * 2 * inverseMass)
+                                min(requested, maximum)
+                            } else requested
+                            val impulse = (outgoing - closing) / inverseMass
+                            p.vx = (p.vx - impulse * invA * nx).toFloat()
+                            p.vy = (p.vy - impulse * invA * ny).toFloat()
+                            q.vx = (q.vx + impulse * invB * nx).toFloat()
+                            q.vy = (q.vy + impulse * invB * ny).toFloat()
+                            val thermalChange = normalEnergy - .5 * outgoing * outgoing / inverseMass
+                            if (thermalChange >= 0.0) {
+                                p.heat += thermalChange * .5
+                                q.heat += thermalChange * .5
+                            } else if (reserve > 0) {
+                                val fractionLeft = (1 + thermalChange / reserve).coerceIn(0.0, 1.0)
+                                p.heat *= fractionLeft
+                                q.heat *= fractionLeft
+                            }
+                            val converted = thermalChange.coerceAtLeast(0.0)
                             if (fraction < 1.0) {
                                 val remainder = (1.0 - fraction) * h
                                 p.x -= (impulse*invA*nx*remainder).toFloat()
@@ -1445,9 +1458,7 @@ internal class AstronomicalUniverse {
             // Dense islands need several local constraint sweeps. Never
             // multiply gravity evaluations or repeat restitution/chemistry.
             // Exit early once severe penetration is gone.
-            val maxPasses=if(deepContacts>grains.size/2) {
-                if(grains.size>=1800) 10 else 5
-            } else if(grains.size>=1800) 4 else 2
+            val maxPasses = if (deepContacts > grains.size / 2) 3 else 1
             for(pass in 0 until maxPasses){
                 contactStart=((contactStart.toLong()+67+pass*113)%grains.size).toInt()
                 if(relaxPacking()<=grains.size/64)break

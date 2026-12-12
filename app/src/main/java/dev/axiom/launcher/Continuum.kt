@@ -94,7 +94,7 @@ internal class Continuum(val w: LivingWorld, val grid: Neighbors) {
             for (a in p) {
                 val dx=a.vx-vx0; val dy=a.vy-vy0
                 val speed=sqrt(dx*dx+dy*dy)
-                dt = min(dt,.325*a.radius/(speed+1e-12))
+                dt = min(dt,.65*a.radius/(speed+1e-12))
             }
             for (a in p) {
                 a.x += .5*dt*a.vx

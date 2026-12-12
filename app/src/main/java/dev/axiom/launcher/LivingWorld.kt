@@ -43,6 +43,7 @@ internal class LivingWorld(
     val id: String = UUID.randomUUID().toString(),
     val created: Long = System.currentTimeMillis()
 ) {
+    val radiation = RadiationTransport()
     val gravityLearner = GravityLearner()
     val quantum = QuantumExperiment(kotlin.random.Random(seed))
     val civilization = CivilizationSimulation(kotlin.random.Random(seed))

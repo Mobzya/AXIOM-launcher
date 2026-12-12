@@ -186,8 +186,8 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
                     val start=System.nanoTime()
                     if(world.timeScale==0f){previous=start;delay(150);continue}
                     val dt=((start-previous)/1e9).toFloat().coerceIn(0f,.1f);previous=start
-                    world.step(dt,maxSubsteps=4,budgetNanos=15_000_000L)
-                    val period=if(world.matterMode==MatterMode.DETAILED || world.grainFrames.current.size>7200)33_333_333L else 16_666_667L
+                    world.step(dt,maxSubsteps=3,budgetNanos=11_000_000L)
+                    val period=if(world.grainFrames.current.size>7200 || world.physicsCostMs>17f)33_333_333L else 16_666_667L
                     delay(((period-(System.nanoTime()-start))/1_000_000L).coerceAtLeast(1L))
                 }
             }
@@ -209,8 +209,8 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
             }
         }
     }
-    LaunchedEffect(world.preset,world.matchSceneAccent,AxiomColors.palette.light) {
-        AxiomColors.applyScene(world.preset,world.matchSceneAccent)
+    LaunchedEffect(world.appearancePreset,world.preset,world.matchSceneAccent,AxiomColors.palette.light) {
+        AxiomColors.applyScene(if(world.continuous)world.appearancePreset else world.preset,world.matchSceneAccent)
     }
     var favorites by remember {
         mutableStateOf(prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet())

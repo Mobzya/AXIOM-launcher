@@ -60,10 +60,13 @@ private class PointLayer(light: Boolean) {
         lengths.fill(0)
         val base = max(1.7f,scale*.0022f)
         for (i in widths.indices) widths[i] = base*(1+i*.7f)
+        var oldIndex=0
         for (k in 0 until b.count*STRIDE step STRIDE) {
-            val same = k<a.count*STRIDE && old[k]==p[k]
-            val x = tx+scale*(if (same) old[k+1]+(p[k+1]-old[k+1])*f else p[k+1])
-            val y = ty+scale*(if (same) old[k+2]+(p[k+2]-old[k+2])*f else p[k+2])
+            if(cam.field==0 && p[k].toInt() in b.compactIds) continue
+            while(oldIndex<a.count*STRIDE && old[oldIndex]<p[k]) oldIndex+=STRIDE
+            val same = a.world==b.world && oldIndex<a.count*STRIDE && old[oldIndex]==p[k]
+            val x = tx+scale*(if (same) old[oldIndex+1]+(p[k+1]-old[oldIndex+1])*f else p[k+1])
+            val y = ty+scale*(if (same) old[oldIndex+2]+(p[k+2]-old[oldIndex+2])*f else p[k+2])
             if (x < -base*12 || x>w+base*12 || y< -base*12 || y>h+base*12) continue
             val v = when (cam.field) {
                 2 -> p[k+5]/180f
@@ -158,6 +161,21 @@ internal fun CosmicEnvironment(world: UniverseSession,cam: Camera,search: Boolea
         val scale=size.minDimension*cam.zoom
         fun screen(x:Float,y:Float)=Offset(size.width*.5f+(x-cam.center.x)*scale,size.height*.5f+(y-cam.center.y)*scale)
         val ink=if(light) androidx.compose.ui.graphics.Color(0xff41665c) else androidx.compose.ui.graphics.Color(0xffa4e7cd)
+        if(cam.field==0) for(core in b.compact) {
+            val old=a.compact.firstOrNull { it.id==core.id && a.world==b.world }
+            val blend=((stamp-b.stamp).toFloat()/max(1L,b.stamp-a.stamp)).coerceIn(0f,1f)
+            val center=screen(if(old!=null) old.x+(core.x-old.x)*blend else core.x,if(old!=null) old.y+(core.y-old.y)*blend else core.y)
+            val radius=(core.radius*scale).coerceIn(3f,max(size.width,size.height)*2)
+            val color=when(core.nature) {
+                CelestialNature.BLACK_HOLE -> androidx.compose.ui.graphics.Color(0xff9f83cf)
+                CelestialNature.NEUTRON_STAR -> androidx.compose.ui.graphics.Color(0xffa4c8ff)
+                else -> androidx.compose.ui.graphics.Color(0xffe6d9c0)
+            }
+            if(cam.glow) drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(listOf(color.copy(alpha=.28f*dim),color.copy(alpha=0f)),center,radius*3),radius*3,center)
+            val body=if(core.nature==CelestialNature.BLACK_HOLE) androidx.compose.ui.graphics.Color(0xff080911) else color
+            drawCircle(body.copy(alpha=dim),radius,center)
+            drawCircle(color.copy(alpha=.8f*dim),radius*1.12f,center,style=androidx.compose.ui.graphics.drawscope.Stroke(1.2f))
+        }
         if (!search && cam.field==0) for(pulse in b.radiation) {
             val center=screen(pulse.x.toFloat(),pulse.y.toFloat())
             val radius=(pulse.radius*scale).toFloat()

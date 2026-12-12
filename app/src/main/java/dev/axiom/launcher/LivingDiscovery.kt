@@ -32,8 +32,8 @@ internal class LivingDiscovery {
         habitats=bodies.filter{it.stellarClass==StellarClass.PLANET && it.nature==CelestialNature.ORDINARY}.mapNotNull{b->
             val group=byOwner[b.id] ?: return@mapNotNull null
             val mass=group.sumOf{it.mass.toDouble()}.coerceAtLeast(1e-12)
-            val water=group.sumOf{p->p.mass*(p.mixture?.get(MixtureChemistry.WATER) ?: if(p.material in listOf(MatterMaterial.WATER,MatterMaterial.ICE,MatterMaterial.STEAM))1.0 else 0.0)}/mass
-            val metal=group.sumOf{if(it.material==MatterMaterial.IRON || it.material==MatterMaterial.NICKEL)it.mass.toDouble() else 0.0}/mass
+            val water=group.sumOf{p->p.mass*MixtureChemistry.waterFraction(p)}/mass
+            val metal=group.sumOf{it.mass*MixtureChemistry.metalFraction(it)}/mass
             val angular=group.sumOf{p->p.mass.toDouble()*((p.x-b.x)*(p.vy-b.vy)-(p.y-b.y)*(p.vx-b.vx))}
             val inertia=group.sumOf{p->p.mass.toDouble()*((p.x-b.x).pow(2)+(p.y-b.y).pow(2))}
             val spin=abs(angular)/inertia.coerceAtLeast(1e-10)

@@ -124,7 +124,7 @@ internal object AxiomBackup {
 internal fun loadObservation(prefs: android.content.SharedPreferences, world: CosmicWorld) {
     world.configureObservation(
         events=prefs.getBoolean("auto_events",true),
-        trails=prefs.getBoolean("orbit_trails",true),
+        trails=prefs.getBoolean("orbit_trails",!world.continuous),
         vectors=prefs.getBoolean("velocity_vectors",false),
         motion=prefs.getBoolean("reduced_motion",false),
         maths=prefs.getBoolean("ambient_math",false),
@@ -137,6 +137,7 @@ internal fun loadObservation(prefs: android.content.SharedPreferences, world: Co
         clockWall=prefs.getBoolean("clock_wall",true),accent=prefs.getBoolean("scene_accent",true),
         quantumOn=prefs.getBoolean("quantum_enabled",true),coupling=prefs.getFloat("quantum_coupling",1f),
         decoherence=prefs.getFloat("quantum_dephasing",.06f),thermalBalance=prefs.getBoolean("radiative_climate",true))
+    if(world.continuous)world.selectAppearance(CosmicPreset.entries.firstOrNull{it.name==prefs.getString("appearance_preset",null)} ?: CosmicPreset.DEEP_SPACE)
     world.configureCivilization(CivilizationConfig(
         mode=LifeMode.entries.firstOrNull {it.name==prefs.getString("life_mode",null)} ?: LifeMode.EMERGENCE,
         colonization=prefs.getBoolean("life_colonization",true),defense=prefs.getBoolean("life_defense",true),
@@ -153,6 +154,7 @@ internal fun saveObservation(prefs: android.content.SharedPreferences, world: Co
         .putBoolean("orbit_learning",world.learningEnabled)
         .putBoolean("wall_mode",world.wallsEnabled)
         .putString("cosmic_preset",world.preset.name)
+        .putString("appearance_preset",world.appearancePreset.name)
         .putString("matter_mode",world.matterMode.name)
         .putBoolean("radiative_climate",world.radiativeClimate)
         .putBoolean("rare_events",world.rareCatastrophes)

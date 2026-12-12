@@ -51,6 +51,7 @@ class SoakTest {
             assertEquals(start,spin(),1e-10)
             assertTrue(energy().isFinite() && p.all { it.heat>=0 })
             assertTrue(peak>rho)
+            assertTrue(abs(energy()-initial)<.0001)
         }
     }
 }

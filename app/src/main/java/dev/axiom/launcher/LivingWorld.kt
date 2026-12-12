@@ -56,7 +56,7 @@ internal class LivingWorld(
     val history = mutableListOf<String>()
     fun record(text: String) {
         if (history.size >= 256) history.removeAt(0)
-        history.add("t=${tick/60} · $text")
+        history.add("t=%.2f".format(tick*DT)+" · $text")
     }
 }
 

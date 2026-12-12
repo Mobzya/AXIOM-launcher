@@ -1,6 +1,8 @@
 package dev.axiom.launcher
 
 import android.graphics.Paint
+import android.graphics.Bitmap
+import android.graphics.RectF
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -69,13 +71,13 @@ private class PointLayer(light: Boolean) {
                 else -> ln(1f+p[k+4]/100f)/ln(31f)
             }
             val level = (v*15).roundToInt().coerceIn(0,15)
-            val group = if (cam.field!=0) 0 else when (MatterMaterial.entries[p[k+7].toInt()]) {
+            val group = if (cam.field!=0 || p[k+6]>=2f) 0 else when (MatterMaterial.entries[p[k+7].toInt()]) {
                 MatterMaterial.SILICATE -> 2
                 MatterMaterial.IRON -> 3
                 MatterMaterial.ROCK -> 1
                 else -> 0
             }
-            val size = ((p[k+3]*scale*1.7f/base-1)/.7f).roundToInt().coerceIn(0,3)
+            val size = ((p[k+3]*scale*(if (p[k+6]==1f) 2f else 1.7f)/base-1)/.7f).roundToInt().coerceIn(0,3)
             val bin = (group*16+level)*4+size
             val end = lengths[bin]
             if (end==points[bin].size) points[bin]=points[bin].copyOf(end*2)
@@ -83,7 +85,7 @@ private class PointLayer(light: Boolean) {
             points[bin][end+1]=y
             lengths[bin]+=2
         }
-        for (pass in (if (cam.glow) 2 else 0) downTo 0) {
+        for (pass in (if (cam.glow && cam.field==0) 1 else 0) downTo 0) {
             for (bin in lengths.indices) if (lengths[bin]>0) {
                 val heat = bin/4%16
                 paint.color=colors[bin/4]
@@ -91,7 +93,7 @@ private class PointLayer(light: Boolean) {
                 paint.alpha = (alpha*when(pass) {
                     2 -> 4+heat/2
                     1 -> 10+heat
-                    else -> if (inspect) 222 else 144
+                    else -> if (inspect) 222 else 158
                 }).toInt()
                 canvas.drawPoints(points[bin],0,lengths[bin],paint)
             }
@@ -102,6 +104,13 @@ private class PointLayer(light: Boolean) {
 @Composable
 internal fun CosmicEnvironment(world: UniverseSession,cam: Camera,search: Boolean,inspect: Boolean) {
     val light = AxiomColors.palette.light
+    val image = remember { Bitmap.createBitmap(world.field.width,world.field.height,Bitmap.Config.ARGB_8888) }
+    val imagePaint = remember { Paint(Paint.FILTER_BITMAP_FLAG) }
+    val target = remember { RectF() }
+    val version = remember { longArrayOf(0) }
+    LaunchedEffect(cam.center,cam.zoom,cam.field) {
+        world.viewport(Viewport(cam.center.x,cam.center.y,cam.zoom,cam.field))
+    }
     val layer = remember(light) { PointLayer(light) }
     val formula = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val dim by animateFloatAsState(if (search) .24f else 1f,label="sky")
@@ -126,6 +135,23 @@ internal fun CosmicEnvironment(world: UniverseSession,cam: Camera,search: Boolea
             cam.transform(focus-Offset(size.width*.5f,size.height*.5f),pan,change,min(size.width,size.height).toFloat())
         }
     }) {
+        if (!search && (cam.glow || cam.field!=0)) {
+            world.field.read { v,updated,pixels ->
+                if (updated>0 && v.mode==cam.field) {
+                    if (version[0]!=updated) {
+                        image.setPixels(pixels,0,image.width,0,0,image.width,image.height)
+                        version[0]=updated
+                    }
+                    val scale = size.minDimension*cam.zoom
+                    val cx = size.width*.5f+(v.x-cam.center.x)*scale
+                    val cy = size.height*.5f+(v.y-cam.center.y)*scale
+                    val half = scale*.5f/v.zoom
+                    target.set(cx-half,cy-half*1.5f,cx+half,cy+half*1.5f)
+                    imagePaint.alpha = if (inspect) 255 else 175
+                    drawContext.canvas.nativeCanvas.drawBitmap(image,null,target,imagePaint)
+                }
+            }
+        }
         world.frames.read { a,b ->
             layer.draw(drawContext.canvas.nativeCanvas,a,b,cam,size.width,size.height,dim,inspect,stamp)
         }

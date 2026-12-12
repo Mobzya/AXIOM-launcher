@@ -92,8 +92,8 @@ internal class Continuum(val w: LivingWorld, val grid: Neighbors) {
                 dt = min(dt,.65*a.radius/(speed+1e-12))
             }
             for (a in p) {
-                a.x += dt*a.vx
-                a.y += dt*a.vy
+                a.x += .5*dt*a.vx
+                a.y += .5*dt*a.vy
             }
             measure()
             grid.pairs { i,j,dx,dy,r2 ->
@@ -144,6 +144,8 @@ internal class Continuum(val w: LivingWorld, val grid: Neighbors) {
                 val q = min(.1*a.heat,dt*power)
                 a.heat -= q
                 w.emitted += q
+                a.x += .5*dt*a.vx
+                a.y += .5*dt*a.vy
             }
             remaining -= dt
         }

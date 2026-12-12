@@ -17,7 +17,9 @@ internal data class Readings(
 )
 
 internal class UniverseSession(dir: File) {
-    private val worker = ScheduledThreadPoolExecutor(1)
+    private val worker = ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task,"AXIOM physics").apply { priority = Thread.NORM_PRIORITY-1 }
+    }
     private val store = WorldStore(dir)
     private lateinit var engine: Dynamics
     private val w get() = engine.w
@@ -44,6 +46,14 @@ internal class UniverseSession(dir: File) {
     var dim by mutableStateOf(false)
     var mathMoment by mutableStateOf(MathMoment())
     val frames = SkyFrames()
+    val field = SkyField()
+    @Volatile private var view = Viewport(0f,0f,1f,0)
+    fun viewport(next: Viewport) {
+        view = next
+        if (stats.speed==0f) worker.execute {
+            if (visible && view==next) field.update(w,next,System.nanoTime())
+        }
+    }
 
     init {
         worker.execute {
@@ -75,6 +85,7 @@ internal class UniverseSession(dir: File) {
         val now = System.nanoTime()
         if (force || now-lastFrame >= (if (dim) 66 else if (detailed) 16 else 32)*1000000L) {
             frames.pack(w,now)
+            if (!dim) field.update(w,view,now)
             lastFrame = now
         }
         if (now-lastStats>=500000000L) {
@@ -118,7 +129,8 @@ internal class UniverseSession(dir: File) {
             if (visible && !failed && w.speed>0) {
                 try {
                     val now = System.nanoTime()
-                    val ticks = clock.advance((now-last)/1e9,w.speed,6,::tick)
+                    val budget = (10f / cost.coerceAtLeast(1f)).toInt().coerceIn(1,6)
+                    val ticks = clock.advance((now-last)/1e9,w.speed,budget,::tick)
                     last = now
                     if (ticks>0) cost = (System.nanoTime()-now)/1e6f/ticks
                     if (now-lastSave>20000000000L) save()

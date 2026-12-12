@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.BatteryManager
 import android.os.PowerManager
 import androidx.compose.ui.platform.LocalContext
+import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RadialGradient
@@ -15,6 +16,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,13 +34,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -47,6 +52,7 @@ import kotlinx.coroutines.isActive
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -58,6 +64,43 @@ private val starLayers = Random(824).let { rng ->
             .5f + rng.nextFloat() * .65f)
     }
 }
+/**
+ * Bake the fixed sky at a fraction of display resolution. The moving simulation
+ * submits one texture for the nebula and distant stars.
+ */
+private fun bakeSky(width: Float, height: Float, density: Float, tint: Color,
+    light: Boolean): Pair<Bitmap, Bitmap> {
+    val scale = min(1f, 600f / maxOf(width, height).coerceAtLeast(1f))
+    val imageWidth = (width * scale).roundToInt().coerceAtLeast(1)
+    val imageHeight = (height * scale).roundToInt().coerceAtLeast(1)
+    val nebula = Bitmap.createBitmap(imageWidth, imageHeight, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(nebula)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    if (tint != Color.Transparent) {
+        fun cloud(x: Float, y: Float, radius: Float, color: Color) {
+            paint.shader = RadialGradient(imageWidth * x, imageHeight * y,
+                (maxOf(imageWidth, imageHeight) * radius).coerceAtLeast(1f),
+                intArrayOf(color.toArgb(), color.copy(alpha = color.alpha * .35f).toArgb(),
+                    color.copy(alpha = 0f).toArgb()), floatArrayOf(0f, .52f, 1f), Shader.TileMode.CLAMP)
+            canvas.drawRect(0f, 0f, imageWidth.toFloat(), imageHeight.toFloat(), paint)
+        }
+        cloud(.25f, .33f, .58f, tint.copy(alpha = if (light) .16f else .24f))
+        cloud(.77f, .62f, .48f, tint.copy(alpha = if (light) .10f else .18f))
+        val shadow = if (light) Color(0xff8a82a7) else Color(0xff584677)
+        cloud(.62f, .10f, .32f, shadow.copy(alpha = if (light) .036f else .096f))
+    }
+    val complete = checkNotNull(nebula.copy(Bitmap.Config.ARGB_8888, true))
+    val stars = android.graphics.Canvas(complete)
+    paint.shader = null
+    for (star in starLayers) {
+        val color = if (light) Color(0xff526f86) else Color(0xffaac5df)
+        paint.color = color.copy(alpha = (.15f + .17f / star.z).coerceAtMost(.62f)).toArgb()
+        stars.drawCircle(star.x * imageWidth, star.y * imageHeight,
+            (star.radius * density * .60f * scale).coerceAtLeast(.25f), paint)
+    }
+    return nebula to complete
+}
+
 /**
  * Unified particle renderer. Legacy orbit/sprite artwork is deliberately not
  * called: every visible cosmic object is a separately simulated grain.
@@ -114,6 +157,12 @@ internal fun CosmicEnvironment(
     val packedPoints = remember { FloatArray(capacity * 2) }
     val pointMaterials = remember { IntArray(capacity) }
     val lightPalette = AxiomColors.palette.light
+    val lensingActive by remember(world) {
+        derivedStateOf {
+            world.episode.kind == CosmicEventKind.MICROLENSING ||
+                world.bodies.any { it.nature == CelestialNature.BLACK_HOLE }
+        }
+    }
     val animate = world.timeScale > 0f && (!searching || world.continuous)
     var displayNanos by remember { mutableLongStateOf(0L) }
     var visualTier by remember { mutableIntStateOf(0) }
@@ -123,17 +172,18 @@ internal fun CosmicEnvironment(
     val glowPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val glowMatrix = remember { Matrix() }
     val stellarGlows = remember {
-        fun radial(near: Int, middle: Int) = RadialGradient(
-            0f, 0f, 1f, intArrayOf(near, middle, 0), floatArrayOf(0f, .52f, 1f), Shader.TileMode.CLAMP)
-        arrayOf(radial(0x354d7294, 0x154d7294), radial(0x35776db5, 0x15776db5))
+        fun radial(rgb: Int) = RadialGradient(
+            0f, 0f, 1f, intArrayOf(0x5c000000 or rgb, 0x25000000 or rgb, rgb),
+            floatArrayOf(0f, .39f, 1f), Shader.TileMode.CLAMP)
+        arrayOf(radial(0x78a9e3), radial(0xf39b61), radial(0xb69ce5))
     }
     val planetGlows = remember(lightPalette) {
         materials.map { material ->
             val rgb = material.argb and 0x00ffffff
-            val central = (if (lightPalette) 0x26000000 else 0x5a000000) or rgb
-            val surface = 0x1a000000 or rgb
+            val central = (if (lightPalette) 0x39000000 else 0x75000000) or rgb
+            val surface = (if (lightPalette) 0x12000000 else 0x26000000) or rgb
             RadialGradient(0f, 0f, 1f, intArrayOf(central, surface, rgb),
-                floatArrayOf(0f, .65f, 1f), Shader.TileMode.CLAMP)
+                floatArrayOf(0f, .56f, 1f), Shader.TileMode.CLAMP)
         }
     }
     val nativePaints = remember(lightPalette) {
@@ -179,7 +229,7 @@ internal fun CosmicEnvironment(
                     if(cost>22 || constrained){high++;low=0}else if(cost<10){low++;high=0}else{high=0;low=0}
                     if(high>=2){visualTier=(visualTier+1).coerceAtMost(2);high=0}
                     if(low>=5){visualTier=(visualTier-1).coerceAtLeast(0);low=0}
-                    renderPeriod=if(world.reducedMotion)32_000_000L else 0L
+                    renderPeriod = if (constrained || visualTier == 2) 32_000_000L else 0L
                 }
                 if (now - lastDisplay < renderPeriod) continue
                 val frame = world.grainFrames
@@ -200,19 +250,14 @@ internal fun CosmicEnvironment(
         CosmicPreset.COLLISION_LAB, CosmicPreset.OCEAN_IMPACT, CosmicPreset.GIANT_GRAZE -> Color(0xffa56a4f)
         else -> Color.Transparent
     }
-    val skyModifier = if (atmosphere == Color.Transparent) modifier else {
-        modifier.drawWithCache {
-            val haze = Brush.radialGradient(
-                listOf(atmosphere.copy(alpha = if (lightPalette) .14f else .21f), Color.Transparent),
-                Offset(size.width * .28f, size.height * .34f), (size.maxDimension * .56f).coerceAtLeast(1f))
-            val reflection = Brush.radialGradient(
-                listOf(atmosphere.copy(alpha = if (lightPalette) .08f else .14f), Color.Transparent),
-                Offset(size.width * .82f, size.height * .63f), (size.maxDimension * .47f).coerceAtLeast(1f))
-            onDrawBehind {
-                val opacity = dim * sceneFade.value
-                drawRect(haze, alpha = opacity)
-                drawRect(reflection, alpha = opacity)
-            }
+    val skyModifier = modifier.drawWithCache {
+        val (nebula, complete) = bakeSky(size.width, size.height, density, atmosphere, lightPalette)
+        val plainSky = nebula.asImageBitmap()
+        val starrySky = complete.asImageBitmap()
+        val dimensions = IntSize(size.width.roundToInt(), size.height.roundToInt())
+        onDrawBehind {
+            drawImage(if (lensingActive) plainSky else starrySky, dstSize = dimensions,
+                alpha = dim * sceneFade.value, filterQuality = FilterQuality.Low)
         }
     }
     val drawScene: DrawScope.(Float, Long) -> Unit = { dim, now ->
@@ -229,22 +274,25 @@ internal fun CosmicEnvironment(
             }
         }
         val ink = if (AxiomColors.palette.light) Color(0xff526f86) else Color(0xffa4bad1)
-        val lenses=renderedBodies.filter {it.nature==CelestialNature.BLACK_HOLE}.take(3).toMutableList()
-        if(world.episode.kind==CosmicEventKind.MICROLENSING)
-            renderedBodies.maxByOrNull {it.mass}?.let {if(it !in lenses)lenses.add(it)}
-        for (star in starLayers) {
-            var point=Offset(star.x*size.width,star.y*size.height)
-            for(lens in lenses) {
-                val center=Offset(viewport.x(lens.x),viewport.y(lens.y))
-                val delta=point-center;val distance=delta.getDistance().coerceAtLeast(1f)
-                if(distance<unit*.28f) {
-                    val strength=if(lens.nature==CelestialNature.BLACK_HOLE).018f else .036f*world.episode.alpha
-                    val deflection=(unit*unit*strength*strength/distance).coerceAtMost(unit*.04f)
-                    point+=delta/distance*deflection
-                }
+        if (lensingActive) {
+            val lenses = renderedBodies.filter { it.nature == CelestialNature.BLACK_HOLE }.take(3).toMutableList()
+            if (world.episode.kind == CosmicEventKind.MICROLENSING) {
+                renderedBodies.maxByOrNull { it.mass }?.let { if (it !in lenses) lenses.add(it) }
             }
-            drawCircle(ink.copy(alpha=(.13f+.12f/star.z)*dim),
-                star.radius*density*.55f,point)
+            for (star in starLayers) {
+                var point = Offset(star.x * size.width, star.y * size.height)
+                for (lens in lenses) {
+                    val center = Offset(viewport.x(lens.x), viewport.y(lens.y))
+                    val delta = point - center
+                    val distance = delta.getDistance().coerceAtLeast(1f)
+                    if (distance < unit * .28f) {
+                        val strength = if (lens.nature == CelestialNature.BLACK_HOLE) .018f else .036f * world.episode.alpha
+                        val deflection = (unit * unit * strength * strength / distance).coerceAtMost(unit * .04f)
+                        point += delta / distance * deflection
+                    }
+                }
+                drawCircle(ink.copy(alpha = (.15f + .17f / star.z) * dim), star.radius * density * .60f, point)
+            }
         }
         if (world.showTrails) {
             for ((_, points) in world.trails) {
@@ -338,23 +386,25 @@ internal fun CosmicEnvironment(
             val lightSource = renderedBodies.maxByOrNull {
                 if (it.stellarClass == StellarClass.STAR && it.nature != CelestialNature.BLACK_HOLE) it.mass else -1f
             }?.takeIf { it.stellarClass == StellarClass.STAR }
-            if (!interacting && !lightPalette && visualTier<2) {
-                val luminous = renderedBodies.firstOrNull {
-                    it.nature != CelestialNature.BLACK_HOLE &&
-                        (it.stellarClass == StellarClass.STAR || it.stellarClass == StellarClass.QUASAR)
+            if (!interacting && visualTier < 2) for (body in renderedBodies) {
+                if (body.nature == CelestialNature.BLACK_HOLE ||
+                    (body.stellarClass != StellarClass.STAR && body.stellarClass != StellarClass.QUASAR)) continue
+                val x = viewport.x(body.x)
+                val y = viewport.y(body.y)
+                val radius = (structureRadius(body) * unit * 2.8f).coerceIn(unit * .018f, unit * .16f)
+                if (x + radius < 0f || x - radius > size.width || y + radius < 0f || y - radius > size.height) continue
+                val color = when {
+                    body.stellarClass == StellarClass.QUASAR -> 2
+                    body.temperature >= 8000 || body.nature != CelestialNature.ORDINARY -> 0
+                    else -> 1
                 }
-                if (luminous != null) {
-                    val x = viewport.x(luminous.x)
-                    val y = viewport.y(luminous.y)
-                    val radius = (structureRadius(luminous)*unit*5f).coerceIn(unit*.06f,unit*.38f)
-                    val shader = stellarGlows[if (luminous.stellarClass == StellarClass.QUASAR) 1 else 0]
-                    glowMatrix.setScale(radius, radius)
-                    glowMatrix.postTranslate(x, y)
-                    shader.setLocalMatrix(glowMatrix)
-                    glowPaint.shader = shader
-                    glowPaint.alpha = (dim * 255f).toInt()
-                    native.drawCircle(x, y, radius, glowPaint)
-                }
+                val shader = stellarGlows[color]
+                glowMatrix.setScale(radius, radius)
+                glowMatrix.postTranslate(x, y)
+                shader.setLocalMatrix(glowMatrix)
+                glowPaint.shader = shader
+                glowPaint.alpha = (dim * if (lightPalette) 89f else 188f).roundToInt()
+                native.drawCircle(x, y, radius, glowPaint)
             }
             // Faint fronts denote the *radius and strength* of genuine
             // thermodynamic/gravitational events. This ring has no mass.
@@ -395,51 +445,23 @@ internal fun CosmicEnvironment(
                 val surface=world.surfaceReadings[body.id]
                 // Do not paint a planet-shaped halo over a hollow or detached cloud.
                 if(world.continuous && (surface==null || surface.connectedMass<.70*body.mass))continue
-                val radius = (if(world.continuous)surface!!.radius.toFloat() else structureRadius(body)) * unit
+                val radius = (if (world.continuous) surface!!.radius.toFloat() else structureRadius(body)) * unit
                 if (radius < 4.dp.toPx()) continue
-                val x = viewport.x(body.x)
-                val y = viewport.y(body.y)
+                val cx = surface?.centerX?.toFloat() ?: body.x
+                val cy = surface?.centerY?.toFloat() ?: body.y
+                val x = viewport.x(cx)
+                val y = viewport.y(cy)
                 if (x < -radius || x > size.width + radius || y < -radius || y > size.height + radius) continue
-                val dx = (lightSource?.x ?: .25f) - body.x
-                val dy = (lightSource?.y ?: .25f) - body.y
+                val dx = (lightSource?.x ?: cx) - cx
+                val dy = (lightSource?.y ?: cy) - cy
                 val distance = hypot(dx, dy).coerceAtLeast(.015f)
                 val shader = planetGlows[body.material.ordinal]
                 glowMatrix.setScale(radius, radius)
-                glowMatrix.postTranslate(x + dx / distance * radius * .26f, y + dy / distance * radius * .26f)
+                glowMatrix.postTranslate(x + dx / distance * radius * .28f, y + dy / distance * radius * .28f)
                 shader.setLocalMatrix(glowMatrix)
                 glowPaint.shader = shader
-                glowPaint.alpha = (dim * 255f).toInt()
-                glowPaint.alpha=(dim*112f).toInt()
+                glowPaint.alpha = (dim * if (lightSource != null) 158f else 84f).roundToInt()
                 native.drawCircle(x, y, radius, glowPaint)
-            }
-            for (body in renderedBodies) {
-                if(body.nature==CelestialNature.BLACK_HOLE)continue
-                if (body.stellarClass != StellarClass.STAR &&
-                    body.stellarClass != StellarClass.QUASAR &&
-                    !(world.preset == CosmicPreset.SATURN_RINGS &&
-                        body.id == 1)) continue
-                val color = when {
-                    body.nature==CelestialNature.NEUTRON_STAR || body.nature==CelestialNature.WHITE_DWARF ->
-                        android.graphics.Color.rgb(181,207,255)
-                    body.stellarClass == StellarClass.QUASAR ->
-                        android.graphics.Color.rgb(125, 167, 255)
-                    body.stellarClass==StellarClass.STAR && body.temperature>9000 ->
-                        android.graphics.Color.rgb(157,199,255)
-                    body.stellarClass==StellarClass.STAR && body.temperature<4000 ->
-                        android.graphics.Color.rgb(239,158,125)
-                    body.stellarClass == StellarClass.STAR ->
-                        android.graphics.Color.rgb(255, 201, 100)
-                    else -> android.graphics.Color.rgb(173, 197, 239)
-                }
-                val radius = structureRadius(body) *
-                    min(size.width, size.height)
-                coronaPaint.color = color
-                coronaPaint.alpha = (dim * 19f).toInt().coerceIn(0,255)
-                native.drawCircle(viewport.x(body.x),viewport.y(body.y),
-                    radius*3.2f, coronaPaint)
-                coronaPaint.alpha = (dim * 31f).toInt().coerceIn(0,255)
-                native.drawCircle(viewport.x(body.x),viewport.y(body.y),
-                    radius*1.75f, coronaPaint)
             }
             for (k in counts.indices) {
                 val count = counts[k]

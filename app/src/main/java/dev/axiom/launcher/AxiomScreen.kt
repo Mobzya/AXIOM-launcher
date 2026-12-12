@@ -186,8 +186,10 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
                     val start=System.nanoTime()
                     if(world.timeScale==0f){previous=start;delay(150);continue}
                     val dt=((start-previous)/1e9).toFloat().coerceIn(0f,.1f);previous=start
-                    world.step(dt,maxSubsteps=3,budgetNanos=11_000_000L)
-                    val period=if(world.grainFrames.current.size>7200 || world.physicsCostMs>17f)33_333_333L else 16_666_667L
+                    val dense = world.grainFrames.current.size > 7200
+                    val period = if (dense) 33_333_333L else 16_666_667L
+                    val budget = if (dense) 25_000_000L else 13_000_000L
+                    world.step(dt, maxSubsteps = if (dense) 5 else 4, budgetNanos = budget)
                     delay(((period-(System.nanoTime()-start))/1_000_000L).coerceAtLeast(1L))
                 }
             }

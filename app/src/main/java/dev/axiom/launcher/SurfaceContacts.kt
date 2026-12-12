@@ -39,7 +39,7 @@ internal class SurfaceContacts {
 
     private fun bucket(x: Int, y: Int) = ((x * 73856093) xor (y * 19349663)) and (heads.size - 1)
 
-    fun scan(grains: List<SandGrain>, tick: Int, onContact: (Int, Int) -> Unit) {
+    fun scan(grains: List<SandGrain>, tick: Int, excluded:Set<Int> = emptySet(), onContact: (Int, Int) -> Unit) {
         if (grains.isEmpty()) return
         if (parents.size < grains.size) {
             val capacity = grains.size + 128
@@ -54,7 +54,7 @@ internal class SurfaceContacts {
         for (i in grains.indices) {
             val grain = grains[i]
             radii[i] = grain.packingRadius
-            if (!grain.material.gas) cellSize = max(cellSize, radii[i] * 2.26)
+            if (!grain.material.gas && grain.owner !in excluded) cellSize = max(cellSize, radii[i] * 2.26)
             parents[i] = i
         }
         val start = (tick.toLong() * 47 % grains.size).toInt()
@@ -65,7 +65,7 @@ internal class SurfaceContacts {
         for (rank in grains.indices) {
             val i = index(rank)
             val grain = grains[i]
-            if (grain.material.gas) continue
+            if (grain.material.gas || grain.owner in excluded) continue
             val x = floor(grain.x / cellSize).toInt()
             val y = floor(grain.y / cellSize).toInt()
             xCell[i] = x
@@ -77,7 +77,7 @@ internal class SurfaceContacts {
         for (rank in grains.indices) {
             val i = index(rank)
             val p = grains[i]
-            if (p.material.gas) continue
+            if (p.material.gas || p.owner in excluded) continue
             for (y in yCell[i] - 1..yCell[i] + 1) for (x in xCell[i] - 1..xCell[i] + 1) {
                 var j = heads[bucket(x, y)]
                 var checked = 0

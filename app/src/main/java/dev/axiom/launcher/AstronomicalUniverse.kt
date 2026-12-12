@@ -36,6 +36,7 @@ internal class AstronomicalUniverse {
 
     var continuumPhysics=false
     private val debrisGravity=DebrisGravity()
+    private val boundGravity=BoundGravity()
     private var currentGravity=1f
     private val gConstant = OrbitMechanics.G
     private val orbitalSoft2 = OrbitMechanics.SOFTENING * OrbitMechanics.SOFTENING
@@ -95,6 +96,11 @@ internal class AstronomicalUniverse {
     val clumpCheckDue: Boolean get() = tick > 0 && tick % 100 == 0
 
     private class Center(val id: Int) {
+        var indices=IntArray(32)
+        var count=0
+        var spread=0.0
+        val composition=DoubleArray(MatterMaterial.entries.size)
+        fun add(index:Int){if(count==indices.size)indices=indices.copyOf(count*2);indices[count++]=index}
         var mass = 0.0
         var x = 0.0
         var y = 0.0
@@ -389,7 +395,7 @@ internal class AstronomicalUniverse {
         var cx=0.0;var cy=0.0
         for(i in start until grains.size){cx+=grains[i].x;cy+=grains[i].y}
         cx/=n;cy/=n
-        val omega=sqrt(internalStiffness/n)
+        val omega=if(continuumPhysics) sqrt(gConstant*currentGravity*body.mass/(radius*radius*radius+.004*.004*.004))*.78 else sqrt(internalStiffness/n)
         for(i in start until grains.size) {
             val p=grains[i];val dx=p.x-cx;val dy=p.y-cy
             p.x=(body.x+dx).toFloat();p.y=(body.y+dy).toFloat()
@@ -426,6 +432,7 @@ internal class AstronomicalUniverse {
     private fun buildCenters() {
         centers.clear()
         for (c in centersById.values) {
+            c.count=0;c.spread=0.0;c.composition.fill(0.0)
             c.mass = 0.0; c.x = 0.0; c.y = 0.0; c.vx = 0.0; c.vy = 0.0
             c.heat = 0.0; c.radiativeDelta = 0.0
             c.stiffness = 0.0; c.damping = 0.0; c.recoilX = 0.0; c.recoilY = 0.0
@@ -444,6 +451,7 @@ internal class AstronomicalUniverse {
             grainCenters[i] = c
             val m = p.mass.toDouble()
             if (c.mass == 0.0) centers.add(c)
+            if(continuumPhysics){c.add(i);c.composition[p.material.ordinal]+=m;c.spread+=m*(p.x.toDouble()*p.x+p.y.toDouble()*p.y)}
             c.stiffness += m * materialStiffness[p.material.ordinal]
             c.damping += m * materialDamping[p.material.ordinal]
             c.mass += m
@@ -460,7 +468,7 @@ internal class AstronomicalUniverse {
             if (c.mass <= 0) continue
             c.x /= c.mass; c.y /= c.mass
             c.vx /= c.mass; c.vy /= c.mass
-            c.r = centralRadius[c.id] ?: .014
+            c.r = if(continuumPhysics)sqrt((c.spread/c.mass-c.x*c.x-c.y*c.y).coerceAtLeast(0.0))*1.55+.003 else centralRadius[c.id] ?: .014
             c.stiffness /= c.mass
             c.damping /= c.mass
         }
@@ -881,6 +889,9 @@ internal class AstronomicalUniverse {
             a+=.5*p.mass*(ux[i]*ux[i]+uy[i]*uy[i])
             b+=p.mass*((p.vx-vx)*ux[i]+(p.vy-vy)*uy[i])
         }
+        if(continuumPhysics) {
+            buildCenters();centersById[owner]?.let{c->binding=(-boundGravity.evaluate(grains,c.indices,c.count,gConstant*currentGravity,c.x,c.y,c.r)).coerceAtLeast(0.0)}
+        }
         if(a<1e-15)return false
         val scale=(-b+sqrt(b*b+4*a*energy))/(2*a)
         for(i in selected.indices) {
@@ -992,7 +1003,7 @@ internal class AstronomicalUniverse {
             val mass = p.mass.toDouble()
             var ax = 0.0
             var ay = 0.0
-            if (own != null) {
+            if (own != null && !continuumPhysics) {
                 ax = -own.stiffness * (x - own.x)
                 ay = -own.stiffness * (y - own.y)
                 visits--
@@ -1021,7 +1032,10 @@ internal class AstronomicalUniverse {
             fx[i] += c.recoilX
             fy[i] += c.recoilY
         }
-        if(continuumPhysics)debrisGravity.evaluate(grains,g,fx,fy)
+        if(continuumPhysics){
+            for(c in centers)boundGravity.evaluate(grains,c.indices,c.count,g,c.x,c.y,c.r,fx,fy)
+            debrisGravity.evaluate(grains,g,fx,fy)
+        }
         lastGravityMs = (System.nanoTime() - beginning) / 1e6
     }
 
@@ -1392,7 +1406,7 @@ internal class AstronomicalUniverse {
         val g = gConstant * gravity
         for (p in grains) {
             val own = centersById[p.owner]?.takeIf { it.mass > 0.0 }
-            if (own != null) {
+            if (own != null && !continuumPhysics) {
                 val dx = p.x-own.x; val dy = p.y-own.y
                 result += .5*p.mass*own.stiffness*(dx*dx+dy*dy)
             }
@@ -1403,7 +1417,10 @@ internal class AstronomicalUniverse {
                 result -= weight*g*p.mass*c.mass/sqrt(dx*dx+dy*dy+orbitalSoft2)
             }
         }
-        if(continuumPhysics)result+=debrisGravity.evaluate(grains,g)
+        if(continuumPhysics){
+            for(c in centers)result+=boundGravity.evaluate(grains,c.indices,c.count,g,c.x,c.y,c.r)
+            result+=debrisGravity.evaluate(grains,g)
+        }
         return result
     }
 
@@ -1411,10 +1428,14 @@ internal class AstronomicalUniverse {
         buildCenters()
         return previous.mapNotNull { b ->
             val c = centersById[b.id]?.takeIf {it.mass>0} ?: return@mapNotNull null
-            b.copy(mass = c.mass.toFloat(),
+            val summary=b.copy(mass = c.mass.toFloat(),
                 x = c.x.toFloat(), y = c.y.toFloat(),
                 vx = c.vx.toFloat(), vy = c.vy.toFloat(),
                 temperature = (c.heat/(c.mass*.000001)).toFloat())
+            if(continuumPhysics && b.nature==CelestialNature.ORDINARY) {
+                val material=MatterMaterial.entries[c.composition.indices.maxByOrNull{c.composition[it]} ?: b.material.ordinal]
+                summary.copy(material=material,sizeFactor=(c.r/structureRadius(summary.copy(sizeFactor=1f))).toFloat().coerceIn(.18f,9f))
+            }else summary
         }
     }
 

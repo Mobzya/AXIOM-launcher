@@ -13,8 +13,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
-        versionCode = 38
-        versionName = "0.29.0-physics-evolution-beta.1"
+        versionCode = 39
+        versionName = "0.29.0-physics-evolution-beta.2"
     }
 
     compileOptions {

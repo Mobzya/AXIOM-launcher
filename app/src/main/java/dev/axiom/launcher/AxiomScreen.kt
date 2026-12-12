@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -160,24 +161,63 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
         CosmicWorld(
             initialMatterMode = matterModeFromPreference(
                 prefs.getString("matter_mode", MatterMode.BALANCED.name)),
-            initialPreset = CosmicPreset.entries.firstOrNull {
-                it.name == prefs.getString("cosmic_preset",
-                    CosmicPreset.SOLAR_SYSTEM.name)
-            } ?: CosmicPreset.SOLAR_SYSTEM,
-            initialGravity = prefs.getFloat("gravity",1f)
+            initialPreset = CosmicPreset.DEEP_SPACE,
+            initialGravity = prefs.getFloat("gravity",1f),
+            store = ObservatoryStore(java.io.File(context.filesDir,"observatory-worlds"))
         )
     }
     val lab = remember { ScienceLab() }
     var terminalInitial by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         loadObservation(prefs,world)
-        world.updateGravity(prefs.getFloat("gravity", 1f))
         world.updateMaximumBodies(prefs.getInt("max_bodies",23))
         world.updateWalls(prefs.getBoolean("wall_mode",false))
         world.updateMatterMode(matterModeFromPreference(
             prefs.getString("matter_mode", MatterMode.BALANCED.name)))
     }
     val lifecycle=LocalLifecycleOwner.current.lifecycle
+    // The simulation clock lives at Activity scope, not in the Canvas.
+    // Opening the bottom sheet, search or changing the render state cannot cancel it.
+    LaunchedEffect(world,lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            withContext(Dispatchers.Default) {
+                var previous=System.nanoTime()
+                val traceTiming = android.util.Log.isLoggable("AXIOM_SIM", android.util.Log.DEBUG)
+                var nextTimingLog = previous + 2_000_000_000L
+                while(kotlinx.coroutines.currentCoroutineContext().isActive) {
+                    val start=System.nanoTime()
+                    if (world.timeScale == 0f) {
+                        delay(100)
+                        previous = System.nanoTime()
+                        continue
+                    }
+                    val dt=((start-previous)/1e9).toFloat().coerceIn(0f,.1f);previous=start
+                    val dense = world.grainFrames.current.size > 7200
+                    val period = if (dense) 33_333_333L else 16_666_667L
+                    val budget = when {
+                        dense -> 25_000_000L
+                        dt > .024f -> 22_000_000L
+                        else -> 13_000_000L
+                    }
+                    world.step(dt, maxSubsteps = if (dense) 5 else 4, budgetNanos = budget)
+                    if (traceTiming && start >= nextTimingLog) {
+                        android.util.Log.d("AXIOM_SIM", "elapsed=${world.elapsed} scale=${world.timeScale} " +
+                            "dtMs=${dt * 1000} workerMs=${world.physicsCostMs} gravityMs=${world.gravityCostMs} " +
+                            "contactsMs=${world.contactCostMs} grains=${world.grainFrames.current.size / 4}")
+                        nextTimingLog = start + 2_000_000_000L
+                    }
+                    delay(((period-(System.nanoTime()-start))/1_000_000L).coerceAtLeast(1L))
+                }
+            }
+        }
+    }
+    LaunchedEffect(world,lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                while(true) { delay(25_000);withContext(Dispatchers.IO){world.autoSaveWorld()} }
+            } finally { withContext(kotlinx.coroutines.NonCancellable+Dispatchers.IO){world.autoSaveWorld()} }
+        }
+    }
     LaunchedEffect(world,world.hourlyScenes,lifecycle) {
         if(world.hourlyScenes)lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while(true) {
@@ -187,8 +227,8 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
             }
         }
     }
-    LaunchedEffect(world.preset,world.matchSceneAccent,AxiomColors.palette.light) {
-        AxiomColors.applyScene(world.preset,world.matchSceneAccent)
+    LaunchedEffect(world.appearancePreset,world.preset,world.matchSceneAccent,AxiomColors.palette.light) {
+        AxiomColors.applyScene(if(world.continuous)world.appearancePreset else world.preset,world.matchSceneAccent,world.continuous)
     }
     var favorites by remember {
         mutableStateOf(prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet())
@@ -258,10 +298,6 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
             world.updateWalls(prefs.getBoolean("wall_mode",false))
             world.updateMatterMode(matterModeFromPreference(
                 prefs.getString("matter_mode", MatterMode.BALANCED.name)))
-            world.loadPreset(CosmicPreset.entries.firstOrNull {
-                it.name == prefs.getString("cosmic_preset",
-                    CosmicPreset.DEEP_SPACE.name)
-            } ?: CosmicPreset.DEEP_SPACE)
             refresh++
             Toast.makeText(context, "Настройки AXIOM восстановлены", Toast.LENGTH_SHORT).show()
         }.onFailure {
@@ -345,11 +381,11 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
                     detectTapGestures(
                         onTap = { point ->
                             UniverseViewport(size.width.toFloat(),size.height.toFloat())
-                                .let {if(world.wallsEnabled)it.screenPoint(point.x,point.y) else it.normalized(point.x,point.y)}?.let { (x,y) -> world.interact(x,y) }
+                                .let {it.screenPoint(point.x,point.y)}?.let { (x,y) -> world.interact(x,y) }
                         },
                         onDoubleTap = { point ->
                             val location = UniverseViewport(size.width.toFloat(),size.height.toFloat())
-                                .let {if(world.wallsEnabled)it.screenPoint(point.x,point.y) else it.normalized(point.x,point.y)} ?: return@detectTapGestures
+                                .let {it.screenPoint(point.x,point.y)} ?: return@detectTapGestures
                             val (x,y) = location
                             val math = world.mathMoment
                             if (math.active && x in (math.x-.06f)..(math.x+.43f) &&
@@ -377,11 +413,11 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = { pos ->
                             UniverseViewport(size.width.toFloat(),size.height.toFloat())
-                                .let {if(world.wallsEnabled)it.screenPoint(pos.x,pos.y) else it.normalized(pos.x,pos.y)}?.let { (x,y) -> world.startBrush(x,y) }
+                                .let {it.screenPoint(pos.x,pos.y)}?.let { (x,y) -> world.startBrush(x,y) }
                         },
                         onDrag = { change, _ ->
                             UniverseViewport(size.width.toFloat(),size.height.toFloat())
-                                .let {if(world.wallsEnabled)it.screenPoint(change.position.x,change.position.y) else it.normalized(change.position.x,change.position.y)}?.let { (x,y) -> world.moveBrush(x,y) }
+                                .let {it.screenPoint(change.position.x,change.position.y)}?.let { (x,y) -> world.moveBrush(x,y) }
                             change.consume()
                         },
                         onDragEnd = { world.endBrush() },
@@ -428,6 +464,7 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
                 world = world,
                 interacting = searching || observatoryOpen,
                 searching = searching,
+                observatoryOpen = observatoryOpen,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -447,7 +484,9 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
                         contentAlignment=Alignment.Center) { AxiomAppIcon(app,34.dp) }
                 }
             }
-            val inspected=world.bodies.firstOrNull {it.id==world.selectedBody?.id}
+            val inspected = world.selectedBody?.let { selected ->
+                world.bodies.firstOrNull { it.id == selected.id }
+            }
             if(inspected!=null) Column(Modifier.align(Alignment.BottomStart)
                 .padding(start=25.dp,bottom=273.dp)
                 .clip(RoundedCornerShape(14.dp)).background(AX_GLASS)
@@ -461,7 +500,7 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
                 onApps=::atlas,onCosmos={observatoryOpen=true},onTerminal={
                     terminalInitial="";mode=AxiomMode.TERMINAL
                 })
-            if(!compactHome) Text(world.preset.title,color=AX_GRAY.copy(alpha=.7f),fontSize=10.sp,
+            if(!compactHome) Text("Мир · "+world.worldId.take(8),color=AX_GRAY.copy(alpha=.7f),fontSize=10.sp,
                 letterSpacing=.8.sp,modifier=Modifier.align(Alignment.BottomCenter).padding(bottom=113.dp))
         }
         if (mode == AxiomMode.HOME || mode == AxiomMode.SEARCH) {
@@ -683,12 +722,11 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
                 onProfile = { meter.toggle() },
                 onEvent = { world.trigger(it) },
                 onSurprise = { world.triggerRandomEvent() },
-                onDepth = { world.shiftPerspective(it) },
                 onGravity = {
                     world.updateGravity(it)
                     prefs.edit().putFloat("gravity", world.gravity).apply()
                 },
-                onReset = { world.reset() },
+                onReset = { sceneScope.launch { withContext(Dispatchers.IO){world.reset()} } },
                 onSpawn = { world.spawnFromCorner() },
                 onLaunch = ::openApp,
                 onOpenAtlas = ::atlas,

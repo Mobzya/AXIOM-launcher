@@ -43,6 +43,17 @@ internal enum class MatterMaterial(
     CRYSTAL(0xffa4f3dc.toInt())
 }
 
+/** Radius multipliers encode relative reference surface densities (1 / scale²).
+ * Gas packets retain a small collision cross-section. Their volume is dynamic. */
+internal val MatterMaterial.contactRadiusScale: Double
+    get() = when (this) {
+        MatterMaterial.IRON, MatterMaterial.NICKEL -> .78
+        MatterMaterial.CRYSTAL, MatterMaterial.GLASS, MatterMaterial.OXIDE -> .91
+        MatterMaterial.WATER, MatterMaterial.MAGMA -> 1.08
+        MatterMaterial.ICE, MatterMaterial.ORGANICS, MatterMaterial.ASH -> 1.16
+        else -> if (gas) .55 else 1.0
+    }
+
 internal enum class MatterMode(val maxParticles: Int, val burstPerBody: Int) {
     BALANCED(850, 28),
     DETAILED(4800, 96)

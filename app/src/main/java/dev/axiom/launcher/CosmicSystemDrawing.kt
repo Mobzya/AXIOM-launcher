@@ -52,9 +52,9 @@ internal fun DrawScope.drawCosmicSystems(world:CosmicWorld,viewport:UniverseView
             for(sign in listOf(-1f,1f)) {
                 val direction=Offset(cos(angle)*sign,sin(angle)*sign)
                 val perpendicular=Offset(-direction.y,direction.x)
-                val tip=center+direction*unit*.22f
+                val tip=center+direction*unit*(if(world.continuous).075f else .22f)
                 path.reset();path.moveTo(center.x,center.y)
-                path.lineTo((tip+perpendicular*unit*.025f).x,(tip+perpendicular*unit*.025f).y)
+                path.lineTo((tip+perpendicular*unit*(if(world.continuous).009f else .025f)).x,(tip+perpendicular*unit*.025f).y)
                 path.lineTo((tip-perpendicular*unit*.025f).x,(tip-perpendicular*unit*.025f).y);path.close()
                 drawPath(path,Brush.linearGradient(listOf(Color(0xffaac8ff).copy(alpha=.12f*alpha),Color.Transparent),center,tip))
             }
@@ -69,11 +69,11 @@ internal fun DrawScope.drawCosmicSystems(world:CosmicWorld,viewport:UniverseView
             val body=bodies.firstOrNull {it.id==colony.bodyId} ?: continue
             val center=point(body.x,body.y);val color=factionColors[colony.faction%4]
             val radius=structureRadius(body)*unit+3.dp.toPx()
-            drawCircle(color.copy(alpha=.30f*alpha),radius,center,style=Stroke(.7.dp.toPx()))
+            if(!world.continuous)drawCircle(color.copy(alpha=.30f*alpha),radius,center,style=Stroke(.7.dp.toPx()))
             val lights=(ln(colony.population.coerceAtLeast(1.0))/1.3).toInt().coerceIn(3,12)
             for(k in 0 until lights) {
                 val angle=k*2.39996f+colony.faction
-                val location=center+Offset(cos(angle),sin(angle))*radius
+                val location=center+Offset(cos(angle),sin(angle))*(if(world.continuous)radius*.87f else radius)
                 drawCircle(color.copy(alpha=.82f*alpha),.7.dp.toPx(),location)
             }
         }
@@ -115,12 +115,12 @@ internal fun DrawScope.drawCosmicSystems(world:CosmicWorld,viewport:UniverseView
         val t=(merger.age/merger.duration).coerceIn(0f,1f)
         val fade=sin(PI.toFloat()*t).coerceAtLeast(0f)*alpha
         val center=point(merger.x,merger.y)
-        val radius=unit*(horizonRadius(merger.mass)+t*1.6f)
+        val radius=unit*(horizonRadius(merger.mass)+t*(if(world.continuous).24f else 1.6f))
         val color=if(light)Color(0xff6d65a4) else Color(0xffd3c0f0)
-        for(k in 0..3) {
-            val r=radius-k*unit*.028f
+        for(k in 0..(if(world.continuous)1 else 3)) {
+            val r=radius-k*unit*(if(world.continuous).009f else .028f)
             if(r>0)drawCircle(color.copy(alpha=fade*(.28f-k*.045f)),r,center,
-                style=Stroke((1.4f+k*.45f).dp.toPx()))
+                style=Stroke((if(world.continuous).85f+k*.2f else 1.4f+k*.45f).dp.toPx()))
         }
         val pulse=sin(PI.toFloat()*(t*3f).coerceAtMost(1f)).coerceAtLeast(0f)
         drawCircle(Color(0xffeccaa3).copy(alpha=pulse*.18f*alpha),

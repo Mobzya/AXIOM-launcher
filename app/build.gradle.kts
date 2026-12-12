@@ -13,8 +13,8 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
-        versionCode = 28
-        versionName = "0.27.0-cosmic-observatory"
+        versionCode = 40
+        versionName = "0.29.0-physics-evolution-beta.3"
     }
 
     compileOptions {

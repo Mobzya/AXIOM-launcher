@@ -76,7 +76,6 @@ internal fun AxiomTerminal(
     onProfile: () -> Boolean,
     onEvent: (CosmicEventKind) -> Unit,
     onSurprise: () -> Unit,
-    onDepth: (Float) -> Unit,
     onGravity: (Float) -> Unit,
     onReset: () -> Unit,
     onSpawn: () -> Unit,
@@ -130,7 +129,7 @@ internal fun AxiomTerminal(
             is AxCommand.Rewind -> {
                 append(if (onRewind(parsed.seconds))
                     "Вселенная перемотана на ${parsed.seconds} секунд ✓"
-                    else "Недостаточно кадров для повтора")
+                    else "Перемотка недоступна в текущем мире")
             }
             is AxCommand.Theme -> {
                 onThemeMode(parsed.mode)
@@ -156,10 +155,6 @@ internal fun AxiomTerminal(
             is AxCommand.Event -> {
                 if (parsed.kind == null) onSurprise() else onEvent(parsed.kind)
                 append("Сценарий: ${parsed.kind?.name ?: "случайный"}  ✓")
-            }
-            is AxCommand.Depth -> {
-                onDepth(parsed.delta)
-                append("Сдвиг перспективы: ${parsed.delta} ✓")
             }
             is AxCommand.Gravity -> {
                 onGravity(parsed.value)
@@ -290,7 +285,7 @@ internal fun AxiomTerminal(
                     "lab wave","lab neural","lab life","lab julia",
                     "lab lorenz","lab pendulum","lab reaction",
                     "speed 0.5","speed 1","pause","resume",
-                    "rewind 3","spawn binary","theme auto",
+                    "spawn binary","theme auto",
                     "event encounter","event reaction","model transformer"
                 )
                 options.filter { it.startsWith(command.trim(),ignoreCase=true) }

@@ -20,7 +20,6 @@ internal sealed class AxCommand {
     data object SpawnBinary : AxCommand()
     data object Field : AxCommand()
     data object Timeline : AxCommand()
-    data class Depth(val delta: Float) : AxCommand()
     data class Calculate(val expression: String) : AxCommand()
     data class Note(val value: String) : AxCommand()
     data object Notes : AxCommand()
@@ -47,9 +46,9 @@ internal fun parseAxCommand(input: String): AxCommand {
             "help · ls · find <имя> · open <имя>\n" +
             "calc <выражение> · gravity <0.25..2.2>\n" +
             "physics · fps · spawn · binary · reset · battery · clock\n" +
-            "speed <0|.25|.5|1|2> · pause · resume · rewind [1..8]\n" +
+            "speed <0|.25|.5|1|2> · pause · resume\n" +
             "lab <wave|neural|life|julia|lorenz|pendulum|...>\n" +
-            "theme <dark|light|auto> · field · event · depth\n" +
+            "theme <dark|light|auto> · field · event\n" +
             "note <текст> · notes · wifi · bluetooth\n" +
             "display · notifications · clear · exit"
         )
@@ -154,15 +153,7 @@ internal fun parseAxCommand(input: String): AxCommand {
             }
             AxCommand.Event(kind)
         }
-        "depth", "parallax" -> {
-            if (arg.isBlank()) AxCommand.Output("Пример: depth 0.5")
-            else {
-                val delta = arg.replace(',', '.').toFloatOrNull()
-                if (delta == null || delta !in -1f..1f)
-                    AxCommand.Output("Глубина: число от -1 до 1.")
-                else AxCommand.Depth(delta)
-            }
-        }
+        "depth", "parallax" -> AxCommand.Output("Перспектива фиксирована")
         "find", "search" -> if (arg.isEmpty()) AxCommand.Output("Пример: find telegram")
             else AxCommand.Find(arg)
         "open", "run" -> if (arg.isEmpty()) AxCommand.Output("Пример: open firefox")

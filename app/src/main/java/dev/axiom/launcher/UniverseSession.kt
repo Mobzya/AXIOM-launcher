@@ -19,6 +19,8 @@ internal data class Readings(
     val lifeConfig: CivilizationConfig = CivilizationConfig(), val lifeLearning:Boolean = true
 )
 
+internal data class OrbitVisual(val id:Int,val x:Float,val y:Float,val vx:Float,val vy:Float,val points:List<OrbitPoint>)
+
 internal class UniverseSession(dir: File) {
     private val worker = ScheduledThreadPoolExecutor(1) { task ->
         Thread(task,"AXIOM physics").apply { priority = Thread.NORM_PRIORITY-1 }
@@ -34,6 +36,10 @@ internal class UniverseSession(dir: File) {
     private var lastSave = 0L
     private var lastStats = 0L
     private var lastFrame = 0L
+    private val tracks=HashMap<Int,ArrayDeque<OrbitPoint>>()
+    private var lastTrackTick=-6L
+    @Volatile var orbitVisuals:List<OrbitVisual> = emptyList()
+        private set
     private var counted = 0
     private var tps = 0f
     private var cost = 0f
@@ -70,6 +76,7 @@ internal class UniverseSession(dir: File) {
         if (w.tick==0L && w.initialEnergy==.0) w.initialEnergy = energy()
         clock = SimulationClock()
         replay.clear()
+        tracks.clear();orbitVisuals=emptyList();lastTrackTick=w.tick-6
         rememberTick()
         archives = store.catalog()
         lastSave = System.nanoTime()
@@ -82,9 +89,22 @@ internal class UniverseSession(dir: File) {
 
     private fun energy() = w.mechanicalEnergy(engine.gravity.potential)
 
+    private fun updateTracks() {
+        if(w.tick-lastTrackTick<6) return
+        lastTrackTick=w.tick
+        val bodies=w.civilizationBodies().sortedByDescending { it.mass }.take(32)
+        tracks.keys.retainAll(bodies.map { it.id }.toSet())
+        orbitVisuals=bodies.map { body ->
+            val track=tracks.getOrPut(body.id) { ArrayDeque() }
+            track.addLast(OrbitPoint(body.x,body.y))
+            if(track.size>72)track.removeFirst()
+            OrbitVisual(body.id,body.x,body.y,body.vx,body.vy,track.toList())
+        }
+    }
     private fun publish(force: Boolean) {
         val now = System.nanoTime()
         if (force || now-lastFrame >= (if (dim) 66 else if (detailed) 16 else 32)*1000000L) {
+            updateTracks()
             frames.pack(w,now)
             if (!dim) field.update(w,view,now)
             lastFrame = now
@@ -219,6 +239,7 @@ internal class UniverseSession(dir: File) {
         val restored = Dynamics(past)
         while (past.tick<target) restored.step()
         engine = restored
+        tracks.clear();orbitVisuals=emptyList();lastTrackTick=w.tick-6
         while (replay.isNotEmpty() && replay.last().first>target) replay.removeLast()
         clock = SimulationClock()
         last = System.nanoTime()

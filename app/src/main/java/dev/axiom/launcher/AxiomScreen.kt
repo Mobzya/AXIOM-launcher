@@ -317,7 +317,7 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
         val searching = mode == AxiomMode.SEARCH
         val suggestionLimit = (maxHeight * .44f).coerceAtMost(350.dp)
         val compactHome = maxHeight < 520.dp
-        val restTop = (maxHeight - if(compactHome) 162.dp else 196.dp).coerceAtLeast(90.dp)
+        val restTop = (maxHeight - (if(compactHome) 162.dp else 196.dp)).coerceAtLeast(90.dp)
         val activeTop = (maxHeight * .115f).coerceAtLeast(78.dp)
         val dockTop by animateDpAsState(
             targetValue = if (searching) activeTop else restTop,
@@ -423,6 +423,14 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
 
         if (mode == AxiomMode.HOME && !observatoryOpen) {
             if(!compactHome) LivingHomeHeader(world,Modifier.align(Alignment.TopStart).padding(start=27.dp,top=30.dp))
+            val favoriteApps=apps.filter { it.packageName in favorites }.take(5)
+            if(!compactHome && favoriteApps.isNotEmpty()) Row(Modifier.align(Alignment.BottomCenter).padding(bottom=211.dp),
+                horizontalArrangement=androidx.compose.foundation.layout.Arrangement.spacedBy(17.dp)) {
+                favoriteApps.forEach { app ->
+                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).clickable { openApp(app) }
+                        .semantics { contentDescription=app.label },contentAlignment=Alignment.Center) { AxiomAppIcon(app,34.dp) }
+                }
+            }
             HomeNavigation(Modifier.align(Alignment.BottomCenter).padding(horizontal=24.dp)
                 .padding(bottom=if(compactHome) 12.dp else 28.dp),
                 onApps=::atlas,onCosmos={observatoryOpen=true},onTerminal={

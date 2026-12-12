@@ -815,7 +815,7 @@ internal class AstronomicalUniverse {
         val core=grains[coreIndex];val captured=ArrayList<Int>()
         var mass=core.mass.toDouble();var mx=mass*core.x;var my=mass*core.y
         var px=mass*core.vx;var py=mass*core.vy;var heat=core.heat
-        var chemical=mass*thermalPotential(core.material)
+        var chemical=MixtureChemistry.chemical(core,::thermalPotential) ?: mass*thermalPotential(core.material)
         var kinetic=.5*mass*(core.vx*core.vx+core.vy*core.vy)
         var angular=mass*(core.x.toDouble()*core.vy-core.y.toDouble()*core.vx)
         for(i in grains.indices) {
@@ -825,15 +825,17 @@ internal class AstronomicalUniverse {
             if(p.owner==coreOwner || dx*dx+dy*dy>=reach*reach)continue
             captured.add(i)
             val m=p.mass.toDouble();mass+=m;mx+=m*p.x;my+=m*p.y;px+=m*p.vx;py+=m*p.vy
-            heat+=p.heat;chemical+=m*thermalPotential(p.material);kinetic+=.5*m*(p.vx*p.vx+p.vy*p.vy)
+            heat+=p.heat;chemical+=MixtureChemistry.chemical(p,::thermalPotential) ?: m*thermalPotential(p.material);kinetic+=.5*m*(p.vx*p.vx+p.vy*p.vy)
             angular+=m*(p.x.toDouble()*p.vy-p.y.toDouble()*p.vx)
         }
         if(captured.isEmpty())return Accretion()
         val vx=px/mass;val vy=py/mass;val x=mx/mass;val y=my/mass
         val dissipated=(kinetic-.5*mass*(vx*vx+vy*vy)).coerceAtLeast(0.0)
         val owners=captured.map {grains[it].owner}.toSet()
-        grains[coreIndex]=SandGrain(core.id,x.toFloat(),y.toFloat(),vx.toFloat(),vy.toFloat(),
-            mass.toFloat(),(heat+dissipated*.8+chemical-mass*thermalPotential(core.material)).coerceAtLeast(0.0),core.material,coreOwner)
+        val mix=if(advancedMatter)MixtureChemistry.combine(listOf(core)+captured.map{grains[it]}) else null
+        val merged=SandGrain(core.id,x.toFloat(),y.toFloat(),vx.toFloat(),vy.toFloat(),mass.toFloat(),heat,if(advancedMatter)MatterMaterial.CARBON else core.material,coreOwner,mix)
+        merged.heat=(heat+dissipated*.8+chemical-(MixtureChemistry.chemical(merged,::thermalPotential) ?: mass*thermalPotential(core.material))).coerceAtLeast(0.0)
+        grains[coreIndex]=merged
         radiatedHeat+=dissipated*.2
         // One stable linear compaction; repeated removeAt shifts the tail
         // thousands of times during a large capture and causes visible stalls.
@@ -922,12 +924,13 @@ internal class AstronomicalUniverse {
         val mass=inner.sumOf{it.mass.toDouble()}
         val x=inner.sumOf{it.mass.toDouble()*it.x}/mass;val y=inner.sumOf{it.mass.toDouble()*it.y}/mass
         val vx=inner.sumOf{it.mass.toDouble()*it.vx}/mass;val vy=inner.sumOf{it.mass.toDouble()*it.vy}/mass
-        val thermal=inner.sumOf{it.heat+it.mass*thermalPotential(it.material)+.5*it.mass*((it.vx-vx)*(it.vx-vx)+(it.vy-vy)*(it.vy-vy))}
+        val thermal=inner.sumOf{it.heat+(MixtureChemistry.chemical(it,::thermalPotential) ?: it.mass*thermalPotential(it.material))+.5*it.mass*((it.vx-vx)*(it.vx-vx)+(it.vy-vy)*(it.vy-vy))}
         val spin=inner.sumOf{it.mass*((it.x-x)*(it.vy-vy)-(it.y-y)*(it.vx-vx))}
         val ids=inner.mapTo(HashSet<Int>()){it.id}
         group.forEach{it.owner=-1}
         grains.removeAll{it.id in ids}
-        val core=SandGrain(inner.minOf{it.id},x.toFloat(),y.toFloat(),vx.toFloat(),vy.toFloat(),mass.toFloat(),thermal,MatterMaterial.CARBON,body.id)
+        val core=SandGrain(inner.minOf{it.id},x.toFloat(),y.toFloat(),vx.toFloat(),vy.toFloat(),mass.toFloat(),thermal,MatterMaterial.CARBON,body.id,if(advancedMatter)MixtureChemistry.combine(inner) else null)
+        if(advancedMatter)core.heat=(thermal-(MixtureChemistry.chemical(core,::thermalPotential) ?: 0.0)).coerceAtLeast(0.0)
         grains.add(core);grains.sortBy{it.id};centralRadius[body.id]=.003
         val nature=when {body.mass>=8f->CelestialNature.BLACK_HOLE;body.mass>=4f->CelestialNature.NEUTRON_STAR;else->CelestialNature.WHITE_DWARF}
         releaseMergerFlare(body.id)
@@ -1397,7 +1400,7 @@ internal class AstronomicalUniverse {
             mass += m; px += m*p.vx; py += m*p.vy
             kinetic += .5*m*(p.vx*p.vx+p.vy*p.vy)
             internal += p.heat
-            chemical += MixtureChemistry.chemical(p) ?: m*thermalPotential(p.material)
+            chemical += MixtureChemistry.chemical(p,::thermalPotential) ?: m*thermalPotential(p.material)
         }
         return GrainTotals(mass,px,py,kinetic,internal,chemical)
     }

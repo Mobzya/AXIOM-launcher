@@ -378,6 +378,16 @@ private fun ObservationPage(world:CosmicWorld,onLab:(LabKind)->Unit,onPersist:()
         Text("При ударах движение переходит в тепло. Стены, создание объектов, события и смена G меняют условия эксперимента.",
             color=AX_GRAY,fontSize=12.sp,lineHeight=18.sp)
     }
+    if(world.continuous)NoteCard("Биосферы · магнитная защита · зонды") {
+        val d=world.discoveries
+        Text("Активные биосферы: "+d.biospheres.count{it.biomass>0}+" · зонды: "+d.probes.size+" · измерения: "+d.readings.size,color=AX_WHITE,fontSize=13.sp)
+        Text("Условная модель биомассы и магнитного динамо; не полноценная биология или магнитогидродинамика.",color=AX_GRAY,fontSize=11.sp)
+        for(e in world.habitats.take(12)) {
+            val b=d.biospheres.firstOrNull{it.id==e.id}
+            Text("№${e.id} · вода ${number(e.water*100,1)}% · защита ${number(e.shielding*100,1)}% · биомасса ${number((b?.biomass ?: 0.0)*100,3)}%",color=AX_GRAY,fontSize=11.sp)
+        }
+        for(report in d.readings.takeLast(4).asReversed())Text("Зонд №${report.probeId} → №${report.bodyId}: ${number(report.temperature,0)} K · вода ${number(report.water*100,1)}%",color=AX_LILAC,fontSize=11.sp)
+    }
     val reading=world.learning
     NoteCard("ML · научиться видеть притяжение") {
         Text("aнабл ≈ β · aНьютон",color=AX_LILAC,fontFamily=FontFamily.Monospace,fontSize=14.sp)

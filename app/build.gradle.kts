@@ -12,8 +12,8 @@ android {
         applicationId = "dev.axiom.launcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.30.0-beta.1"
+        versionCode = 31
+        versionName = "0.31.0-beta.1"
     }
 
     compileOptions {
@@ -48,5 +48,6 @@ dependencies {
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.3")
     testImplementation("junit:junit:4.13.2")
 }

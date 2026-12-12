@@ -1157,9 +1157,13 @@ internal class AstronomicalUniverse {
             var visits = 0
             var hits = 0
             var offset = 0
+            // Rotate the directional visit budget rather than always favouring
+            // the same axes when a very dense cell reaches its contact cap.
+            val rotation=if(continuumPhysics)(tick+p.id).and(7) else 0
             collisionCells@ while (offset < offsetLimit) {
-                    val cx = x + contactOffsets[offset++]
-                    val cy = y + contactOffsets[offset++]
+                    val slot=offset/2
+                    val index=if(continuumPhysics && slot in 1..8)1+((slot-1+rotation) and 7) else slot
+                    val cx=x+contactOffsets[index*2];val cy=y+contactOffsets[index*2+1];offset+=2
                     if (offset > 18) {
                         if (p.x + localReach < cx * contactSize || p.x - localReach > (cx + 1) * contactSize ||
                             p.y + localReach < cy * contactSize || p.y - localReach > (cy + 1) * contactSize) continue
@@ -1404,7 +1408,7 @@ internal class AstronomicalUniverse {
                 val distance = hypot(p.x-c.x, p.y-c.y)
                 val speed = hypot(p.vx-c.vx, p.vy-c.vy)
                 val outward=(p.x-c.x)*(p.vx-c.vx)+(p.y-c.y)*(p.vy-c.vy)>0
-                val unbound=.5*speed*speed>gConstant*gravity*c.mass/sqrt(distance*distance+orbitalSoft2)
+                val unbound=.5*speed*speed>gConstant*gravity*c.mass/sqrt(distance*distance+c.soft*c.soft)
                 if (if(continuumPhysics) distance>c.r*2.2 && outward && unbound else distance>c.r*2.6 && speed>(if(p.material.gas).10 else .16))p.owner=-1
             }
         }

@@ -375,6 +375,11 @@ internal class CosmicWorld(
     private val exposedBodies=HashSet<Int>()
     private var meteorWaves=0
     private var nextMeteorWave=0f
+    private val scienceFields=ScienceFields()
+    var scienceField by mutableStateOf(ScienceField.OFF);private set
+    var fieldFrame by mutableStateOf<FieldFrame?>(null);private set
+    private var fieldClock=0f
+    @Synchronized fun selectScienceField(mode:ScienceField){scienceField=mode;fieldFrame=scienceFields.sample(mode,sand.grains,bodies,habitats,viewport.screenBounds(0f),gravity);fieldClock=0f}
     private val discovery=LivingDiscovery()
     var discoveries by mutableStateOf(DiscoveryState());private set
     var habitats by mutableStateOf<List<Habitat>>(emptyList());private set
@@ -447,7 +452,7 @@ internal class CosmicWorld(
         quantum.restore(QuantumExperiment().snapshot());quantumReading=quantum.reading
         radiationDose.clear();doseSerial=-1;exposedBodies.clear()
         meteorWaves=0;nextMeteorWave=0f;accretionLight=emptyMap()
-        compactMergers=emptyList();compactMergerCount=0;thermalFronts=emptyList();discovery.restore(DiscoveryState());discoveries=discovery.state;habitats=emptyList()
+        compactMergers=emptyList();compactMergerCount=0;thermalFronts=emptyList();discovery.restore(DiscoveryState());discoveries=discovery.state;habitats=emptyList();fieldFrame=null;fieldClock=0f
     }
     private fun advanceSystems(h:Float) {
         if(compactMergers.isNotEmpty())compactMergers=compactMergers.map {it.copy(age=it.age+h)}.filter {it.age<it.duration}
@@ -1597,7 +1602,7 @@ internal class CosmicWorld(
             }
         }
         advanceSystems(h)
-        if(continuous)causalEvolution()
+        if(continuous){causalEvolution();fieldClock+=h;if(fieldClock>=.5f){fieldClock=0f;if(scienceField!=ScienceField.OFF)fieldFrame=scienceFields.sample(scienceField,sand.grains,bodies,habitats,viewport.screenBounds(0f),gravity)}}
         physicsFrameNumber++
         // Grain positions are published EVERY physics frame, but 4500-grain
         // clouds do not need to rebuild the body's Compose State, object

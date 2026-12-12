@@ -255,12 +255,15 @@ internal fun CosmicEnvironment(
                     val point=points[index]
                     trailPath.lineTo(viewport.x(point.x),viewport.y(point.y))
                 }
-                drawPath(trailPath,ink.copy(alpha=.24f*dim),style=Stroke(.8f*density))
+                drawPath(trailPath,ink.copy(alpha=(if(world.continuous).15f else .24f)*dim),style=Stroke(.8f*density))
             }
         }
         if (world.showVectors) for (body in renderedBodies) {
             val start = Offset(viewport.x(body.x),viewport.y(body.y))
-            val end = start+Offset(body.vx*unit*1.5f,body.vy*unit*1.5f)
+            val velocity=Offset(body.vx*unit*1.5f,body.vy*unit*1.5f)
+            val length=velocity.getDistance()
+            if(length<2.dp.toPx())continue
+            val end=start+velocity*(if(world.continuous)min(1f,36.dp.toPx()/length) else 1f)
             drawLine(Color(0xff83cfc5).copy(alpha=.65f*dim),start,end,1.dp.toPx())
             val angle = kotlin.math.atan2(end.y-start.y,end.x-start.x)
             for (sign in listOf(-1f,1f)) {

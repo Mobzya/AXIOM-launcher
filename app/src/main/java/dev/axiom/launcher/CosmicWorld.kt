@@ -100,6 +100,8 @@ internal data class GrainRenderPair(
     }
 }
 
+internal data class ThermalFront(val x:Float,val y:Float,val radius:Float,val energy:Double)
+
 internal data class SpaceRipple(val x: Float, val y: Float, val age: Float = 0f)
 
 internal data class CosmicRemnant(
@@ -282,7 +284,7 @@ internal class CosmicWorld(
         val waves:Int,val waveAt:Float,val mergers:List<CompactMerger>,val mergerCount:Int,
         val flashes: List<ContactFlash>, val lastFlash: Float,
         val escapedMass:Double,val escapedHeat:Double,val fuel:Map<Int,Double>,val causal:Float,
-        val randomState:Long,val lifeState:Long,val quantumState:Long,val learner:GravityLearner.Snapshot)
+        val randomState:Long,val lifeState:Long,val quantumState:Long,val learner:GravityLearner.Snapshot,val fronts:List<ThermalFront>)
     private val replayMeta = ArrayDeque<ReplayMeta>(32)
 
     @Synchronized
@@ -311,7 +313,7 @@ internal class CosmicWorld(
         quantumReading=quantum.reading
         val totals = sand.totals()
         telemetry = UniverseTelemetry(sand.grains.size, totals.mass,
-            totals.kinetic, totals.internal, sand.energyAtCurrentCenters(gravity, totals),
+            totals.kinetic, totals.internal, sand.energyAtCurrentCenters(gravity, totals)+thermalFronts.sumOf{it.energy},
             sand.reactions, sand.phaseTransitions,
             sand.grains.count { it.owner < 0 },sand.radiatedHeat,sand.externalRadiationEnergy,
             sand.externalFrontEnergy)
@@ -373,6 +375,8 @@ internal class CosmicWorld(
     private val exposedBodies=HashSet<Int>()
     private var meteorWaves=0
     private var nextMeteorWave=0f
+    var thermalFronts by mutableStateOf<List<ThermalFront>>(emptyList())
+        private set
     var compactMergers by mutableStateOf<List<CompactMerger>>(emptyList())
         private set
     var compactMergerCount by mutableIntStateOf(0)
@@ -440,7 +444,7 @@ internal class CosmicWorld(
         quantum.restore(QuantumExperiment().snapshot());quantumReading=quantum.reading
         radiationDose.clear();doseSerial=-1;exposedBodies.clear()
         meteorWaves=0;nextMeteorWave=0f;accretionLight=emptyMap()
-        compactMergers=emptyList();compactMergerCount=0
+        compactMergers=emptyList();compactMergerCount=0;thermalFronts=emptyList()
     }
     private fun advanceSystems(h:Float) {
         if(compactMergers.isNotEmpty())compactMergers=compactMergers.map {it.copy(age=it.age+h)}.filter {it.age<it.duration}
@@ -1335,7 +1339,7 @@ internal class CosmicWorld(
         radiationDose.clear();radiationDose.putAll(meta.radiation)
         doseSerial=meta.doseSerial;exposedBodies.clear();exposedBodies.addAll(meta.exposed)
         meteorWaves=meta.waves;nextMeteorWave=meta.waveAt
-        compactMergers=meta.mergers;compactMergerCount=meta.mergerCount
+        compactMergers=meta.mergers;compactMergerCount=meta.mergerCount;thermalFronts=meta.fronts
         collisionFlashes = meta.flashes; lastFlashAt = meta.lastFlash
         escapedMass=meta.escapedMass;escapedHeat=meta.escapedHeat;stellarFuel.clear();stellarFuel.putAll(meta.fuel);nextCausalCheck=meta.causal
         worldRandom.state=meta.randomState;lifeRandom.state=meta.lifeState;quantumRandom.state=meta.quantumState
@@ -1468,6 +1472,7 @@ internal class CosmicWorld(
                     if(remnant!=null) {
                         eventHistory=(eventHistory+"Звезда №${body.id} → ${remnant.nature.title}: исчерпано топливо").takeLast(10)
                         stellarFuel.remove(body.id)
+                        if(thermalFronts.size<4)sand.emitThermalFront(remnant.x,remnant.y)?.let{thermalFronts=thermalFronts+it}
                         return@map remnant
                     }
                 }
@@ -1479,7 +1484,7 @@ internal class CosmicWorld(
         val disk=store ?: return true
         if(!canSave)return false
         return try {
-            disk.save(ObservatorySnapshot(worldId,worldSeed,elapsed,timeScale,idSequence,eventSerial,sand.snapshot(),bodies,ecosystem.snapshot(),quantum.snapshot(),episode,radiationDose.toMap(),doseSerial,exposedBodies.toSet(),eventHistory,escapedMass,escapedHeat,gravity,learner.snapshot(),stellarFuel.toMap(),worldRandom.state,lifeRandom.state,quantumRandom.state,meteorWaves,nextMeteorWave,nextCausalCheck,compactMergers,compactMergerCount,accretionLight))
+            disk.save(ObservatorySnapshot(worldId,worldSeed,elapsed,timeScale,idSequence,eventSerial,sand.snapshot(),bodies,ecosystem.snapshot(),quantum.snapshot(),episode,radiationDose.toMap(),doseSerial,exposedBodies.toSet(),eventHistory,escapedMass,escapedHeat,gravity,learner.snapshot(),stellarFuel.toMap(),worldRandom.state,lifeRandom.state,quantumRandom.state,meteorWaves,nextMeteorWave,nextCausalCheck,compactMergers,compactMergerCount,accretionLight,thermalFronts))
             archiveIds=disk.archiveIds().filter {it!=worldId};saveMessage="Мир сохранён";true
         } catch(e:Exception){saveMessage="Ошибка сохранения: ${e.message}";false}
     }
@@ -1491,7 +1496,7 @@ internal class CosmicWorld(
         eventHistory=s.history;escapedMass=s.escapedMass;escapedHeat=s.escapedHeat;learner.restore(s.learner);learning=learner.reading
         stellarFuel.clear();stellarFuel.putAll(s.stellarFuel);nextCausalCheck=s.nextCausal
         worldRandom.state=s.randomState;lifeRandom.state=s.lifeState;quantumRandom.state=s.quantumState
-        meteorWaves=s.waves;nextMeteorWave=s.waveAt;compactMergers=s.compactMergers;compactMergerCount=s.mergerCount;accretionLight=s.accretion
+        meteorWaves=s.waves;nextMeteorWave=s.waveAt;compactMergers=s.compactMergers;compactMergerCount=s.mergerCount;accretionLight=s.accretion;thermalFronts=s.fronts
         accumulator=0.0;observationBefore=emptyList();trails=emptyMap();clearReplay();publishGrains(discontinuity=true);observeWorld(.12f);sceneRevision++
     }
     @Synchronized fun branchWorld() {
@@ -1568,10 +1573,14 @@ internal class CosmicWorld(
             val lost=sand.escape(viewport.screenBounds(0f))
             if(lost.first>0){escapedMass+=lost.first;escapedHeat+=lost.second;bodies=sand.summarizeBodies(bodies)}
         }
+        if(continuous && thermalFronts.isNotEmpty() && physicsFrameNumber%6L==0L) thermalFronts=thermalFronts.mapNotNull{sand.advanceThermalFront(it,h*6)}
         val impact = sand.lastImpact
         if (impact != null && elapsed - lastFlashAt >= .18f) {
             collisionFlashes = (collisionFlashes + impact).takeLast(4)
             lastFlashAt = elapsed
+            if(continuous && impact.strength>.50f && thermalFronts.size<4 && thermalFronts.none{hypot(it.x-impact.x,it.y-impact.y)<.06f && it.radius<.08f}) {
+                sand.emitThermalFront(impact.x,impact.y)?.let {thermalFronts=thermalFronts+it;eventHistory=(eventHistory+"Ударный нагрев · тепловой фронт").takeLast(10)}
+            }
         }
         advanceSystems(h)
         if(continuous)causalEvolution()
@@ -1598,7 +1607,7 @@ internal class CosmicWorld(
             particleReplay.addLast(sand.snapshot())
             replayMeta.addLast(ReplayMeta(elapsed,episode,idSequence,eventAt,spawnAt,ecosystem.snapshot(),quantum.snapshot(),
                 radiationDose.toMap(),doseSerial,exposedBodies.toSet(),meteorWaves,nextMeteorWave,compactMergers,compactMergerCount,
-                collisionFlashes,lastFlashAt,escapedMass,escapedHeat,stellarFuel.toMap(),nextCausalCheck,worldRandom.state,lifeRandom.state,quantumRandom.state,learner.snapshot()))
+                collisionFlashes,lastFlashAt,escapedMass,escapedHeat,stellarFuel.toMap(),nextCausalCheck,worldRandom.state,lifeRandom.state,quantumRandom.state,learner.snapshot(),thermalFronts))
             if (replayBuffer.size > historyCapacity) {
                 replayBuffer.removeFirst(); replayMeta.removeFirst()
             }

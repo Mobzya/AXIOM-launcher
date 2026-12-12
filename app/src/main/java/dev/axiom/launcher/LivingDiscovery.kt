@@ -21,6 +21,11 @@ internal class LivingDiscovery {
         private set
     var habitats:List<Habitat> = emptyList()
         private set
+    private fun probeGravity(x:Float,y:Float,bodies:List<CelestialBody>,gravity:Float):Pair<Float,Float>{
+        var ax=0.0;var ay=0.0
+        for(b in bodies){val dx=(b.x-x).toDouble();val dy=(b.y-y).toDouble();val r2=dx*dx+dy*dy+OrbitMechanics.SOFTENING*OrbitMechanics.SOFTENING;val a=OrbitMechanics.G*gravity*b.mass/(r2*sqrt(r2));ax+=a*dx;ay+=a*dy}
+        return ax.toFloat() to ay.toFloat()
+    }
     fun restore(s:DiscoveryState){state=s;habitats=emptyList()}
     fun sample(bodies:List<CelestialBody>,grains:List<SandGrain>,doses:Map<Int,Float>):List<Habitat>{
         val byOwner=grains.filter{it.owner>=0}.groupBy{it.owner}
@@ -80,7 +85,7 @@ internal class LivingDiscovery {
                 reports=(reports+ProbeReading(p.id,target.id,elapsed,target.temperature.toDouble(),e?.water ?: 0.0,e?.radiation ?: 0.0,e?.shielding ?: 0.0)).takeLast(32)
                 notes.add("Зонд №${p.id}: измерения тела №${target.id}");continue
             }
-            val field=pointGravity(p.x,p.y,bodies,gravity)
+            val field=probeGravity(p.x,p.y,bodies,gravity)
             val speed=min(.12f,sqrt(distance*.12f))
             var ax=(target.vx+dx/distance*speed-p.vx)*2-field.first
             var ay=(target.vy+dy/distance*speed-p.vy)*2-field.second

@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.animation.core.Animatable
@@ -113,6 +114,7 @@ internal fun CosmicEnvironment(
     val lightPalette = AxiomColors.palette.light
     val animate = world.timeScale > 0f && (!searching || world.continuous)
     var displayNanos by remember { mutableLongStateOf(0L) }
+    var visualTier by remember { mutableIntStateOf(0) }
     val fieldBitmap=remember { android.graphics.Bitmap.createBitmap(48,48,android.graphics.Bitmap.Config.ARGB_8888) }
     val fieldPaint=remember { Paint(Paint.FILTER_BITMAP_FLAG) }
     var lastField=remember { arrayOfNulls<FieldFrame>(1) }
@@ -161,12 +163,22 @@ internal fun CosmicEnvironment(
                     delay(((remaining + 500_000L) / 1_000_000L).coerceAtLeast(1L))
                 }
             }
-            val renderPeriod = if (world.reducedMotion || interacting) 32_000_000L
-                else if (reducedPower) 15_500_000L else 0L
+            var renderPeriod = 0L
+            var lastBudget=0L
+            var high=0;var low=0
             var lastDisplay = 0L
             var shown: GrainRenderPair? = null
             while (isActive) {
                 val now = withFrameNanos { it }
+                if(now-lastBudget>1_000_000_000L){
+                    lastBudget=now
+                    val cost=world.physicsCostMs
+                    val constrained=world.reducedMotion || interacting || reducedPower
+                    if(cost>22 || constrained){high++;low=0}else if(cost<10){low++;high=0}else{high=0;low=0}
+                    if(high>=2){visualTier=(visualTier+1).coerceAtMost(2);high=0}
+                    if(low>=5){visualTier=(visualTier-1).coerceAtLeast(0);low=0}
+                    renderPeriod=if(constrained || visualTier==2)66_000_000L else if(visualTier==1)32_000_000L else 16_000_000L
+                }
                 if (now - lastDisplay < renderPeriod) continue
                 val frame = world.grainFrames
                 if (frame !== shown || frame.blendAt(lastDisplay) < 1f) {
@@ -425,7 +437,7 @@ internal fun CosmicEnvironment(
                 val gas=materials[k/heatLevels].gas;val heat=k%heatLevels
                 val packetSize=(radiusSums[k]/(count/2)).coerceIn(.65f,1.55f)
                 val base=(if(gas) 1.6f else 2.15f)*density*packetSize
-                if(!interacting && !reducedPower && heat>=3 && (frame.size<=7200 || heat>=5)) {
+                if(!interacting && !reducedPower && visualTier<2 && heat>=3 && (visualTier==0 && frame.size<=7200 || heat>=5)) {
                     paint.strokeWidth=base*(if(heat>=5)3.5f else 2.2f)
                     paint.alpha=(dim*(12+heat*3)).toInt().coerceIn(0,255)
                     native.drawPoints(packedPoints,offsets[k],count,paint)

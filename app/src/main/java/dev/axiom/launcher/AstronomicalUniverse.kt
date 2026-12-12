@@ -296,11 +296,15 @@ internal class AstronomicalUniverse {
         val start=grains.size
         var internalStiffness=0.0
         for (i in 0 until n) {
-            val angle = angleStep * i
-            val r = radius * sqrt((i + .5) / n.toDouble())
+            // Small deterministic jitter breaks the visible Fibonacci lattice
+            // without seeding fully overlapping random clusters.
+            val hash=(i*1664525+body.id*1013904223).let{it xor (it ushr 16)}
+            val jitter=((hash and 65535)/65535.0-.5)
+            val angle = angleStep*i+if(continuumPhysics)jitter*.9/sqrt(n.toDouble()) else 0.0
+            val r = radius * sqrt((i+.5+if(continuumPhysics)jitter*.45 else 0.0)/n.toDouble())
             val x = (r * cos(angle)).toFloat()
             val y = (r * sin(angle)).toFloat()
-            val portion = (i * 37 + body.id * 23).mod(100)
+            val portion = if(continuumPhysics) (hash ushr 9).mod(100) else (i * 37 + body.id * 23).mod(100)
             val radial = r / radius
             // Differentiated interiors and atmospheres: metallic cores,
             // rocky mantle, icy shell and a little volatile matter.
@@ -481,7 +485,7 @@ internal class AstronomicalUniverse {
             c.r = if(continuumPhysics)sqrt((c.spread/c.mass-c.x*c.x-c.y*c.y).coerceAtLeast(0.0))*1.55+.003 else centralRadius[c.id] ?: .014
             c.stiffness /= c.mass
             c.damping /= c.mass
-            c.soft=smoothSoft(c.mass,centralRadius.getOrPut(c.id){c.r.coerceIn(.005,.15)},c.stiffness,gConstant*currentGravity)
+            if(continuumPhysics)c.soft=smoothSoft(c.mass,centralRadius.getOrPut(c.id){c.r.coerceIn(.005,.15)},c.stiffness,gConstant*currentGravity)
         }
         if(looseMass>0){looseX/=looseMass;looseY/=looseMass}
     }
@@ -1132,7 +1136,7 @@ internal class AstronomicalUniverse {
         val beginning = System.nanoTime()
         indexContacts()
         contactVisits = 0
-        val maxVisits = if (grains.size > 2000) 60 else 125
+        val maxVisits = if (grains.size > 2000) 60 else if(continuumPhysics) 88 else 125
         val sweep = travel >= .00032f
         val sweepSpeedFactor = .35 / (h * h)
         val reach = maxContactRange + travel * 2f
@@ -1188,7 +1192,7 @@ internal class AstronomicalUniverse {
                         if (!close && fraction == 1.0) continue
                         contactVisits++
                         val loose = p.owner < 0 && q.owner < 0
-                        if(continuumPhysics && !fluidEnabled && close && r2<.006*.006 && (tick+i+other)%4==0)gasPressure(p,q,h*.25)
+                        if(continuumPhysics && !fluidEnabled && close && r2<.006*.006 && (tick+p.id*31+q.id*17).and(3)==0)gasPressure(p,q,h*.25)
                         if (r2 >= radius2 && fraction == 1.0 && !loose) continue
                         val r = sqrt(max(r2.toDouble(), 1e-16))
                         if (loose && fraction == 1.0 && r > 1e-7 && r < .006 &&
@@ -1320,9 +1324,10 @@ internal class AstronomicalUniverse {
         releaseEventHeat(episode)
         releaseExternalRadiation(episode)
         advanceFront(episode, dt)
-        val h = min(dt, .034f).toDouble() /
-            (if (grains.size < 1000) 2 else 1)
-        val substeps = if (grains.size < 1000) 2 else 1
+        // Smooth capped-stiffness gravity is stable at 1/60s; swept contacts
+        // still catch fast pairs. Keep the two original substeps for small scenes.
+        val substeps = if (grains.size < (if(continuumPhysics) 350 else 1000)) 2 else 1
+        val h = min(dt,.034f).toDouble()/substeps
         if(fluidEnabled && tick%4==0)fluidDynamics.step(grains,min(dt,.034f).toDouble())
         var gm = .0; var cm = .0
         for (part in 0 until substeps) {

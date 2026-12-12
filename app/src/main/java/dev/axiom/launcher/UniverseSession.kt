@@ -14,7 +14,8 @@ internal data class Readings(
     val dropped: Double = .0, val live: Boolean = false, val saved: Long = 0,
     val balance: Double = .0, val radiated: Double = .0, val angular: Double = .0,
     val objects: List<ObjectInfo> = emptyList(), val created: Long = 0, val bytes: Long = 0,
-    val civilization: CivilizationReading = CivilizationReading(), val lifeEnabled: Boolean = true
+    val civilization: CivilizationReading = CivilizationReading(), val lifeEnabled: Boolean = true,
+    val learning: LearningReading = LearningReading(), val quantum: QuantumReading = QuantumReading()
 )
 
 internal class UniverseSession(dir: File) {
@@ -99,7 +100,7 @@ internal class UniverseSession(dir: File) {
             w.speed.toFloat(),w.gravity.toFloat(),w.history.toList(),cost,
             if (w.speed==.0) 0f else tps,clock.backlog,clock.dropped,w.live,w.saved,
             energy()+w.emitted-w.work-w.initialEnergy,w.emitted,
-            w.packets.sumOf { it.mass*(it.x*it.vy-it.y*it.vx) },w.inspect(),w.created,store.size(w.id),w.civilization.reading,w.lifeEnabled)
+            w.packets.sumOf { it.mass*(it.x*it.vy-it.y*it.vx) },w.inspect(),w.created,store.size(w.id),w.civilization.reading,w.lifeEnabled,w.gravityLearner.reading,w.quantum.reading)
     }
 
     private fun rememberTick() {
@@ -183,6 +184,13 @@ internal class UniverseSession(dir: File) {
         save()
     }
     fun live() = command { w.live = !w.live; rememberTick(); dirty = true; save() }
+    fun quantumMeasure() = command {
+        w.quantum.reseed(w.seed xor w.tick xor (w.quantum.reading.measurements.toLong()*-7046029254386353131L))
+        val result=w.quantum.measure()
+        w.record("Квантовый эксперимент · результат $result")
+        rememberTick();dirty=true;save()
+    }
+    fun quantumReset() = command { w.quantum.resetSuperposition(); rememberTick();dirty=true;save() }
     fun toggleLife() = command {
         w.lifeEnabled = !w.lifeEnabled
         w.record(if(w.lifeEnabled) "Эволюция жизни включена" else "Эволюция жизни приостановлена")

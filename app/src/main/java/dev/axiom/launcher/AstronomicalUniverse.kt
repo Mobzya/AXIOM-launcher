@@ -1696,7 +1696,30 @@ internal class AstronomicalUniverse {
             if (specificEnergy < 0 && angular * angular <= 1.5 * surfaceAngular2 &&
                 c.mass > (captures[looseIndex]?.mass ?: 0.0)) captures[looseIndex] = c
         }
-        surfaceReadings = measureOrbits(surfaceContacts.readings(grains), mergeable, captures.keys)
+        // Ownership must not force a detached high-angular-momentum ring to
+        // rotate with the solid planet. Use the actual largest contact component,
+        // not the COM/radius of the entire labelled cloud.
+        val measured=surfaceContacts.readings(grains)
+        var released=false
+        for(i in grains.indices){
+            val p=grains[i]
+            if(p.owner !in mergeable || p.material.gas || surfaceContacts.isMainComponent(i,p.owner))continue
+            val surface=measured[p.owner] ?: continue
+            if(surface.connectedMass<.05 || surface.connectedMass<.55*(centersById[p.owner]?.mass ?: 0.0))continue
+            val dx=p.x-surface.centerX;val dy=p.y-surface.centerY
+            val vx=p.vx-surface.centerVx;val vy=p.vy-surface.centerVy
+            val r2=dx*dx+dy*dy
+            if(r2<2.25*surface.radius*surface.radius)continue
+            val mu=gConstant*currentGravity*surface.connectedMass
+            val potential=mu/sqrt(r2+orbitalSoft2)
+            val angular=dx*vy-dy*vx
+            val circular2=potential*r2*r2/(r2+orbitalSoft2)
+            if(.5*(vx*vx+vy*vy)<potential && angular*angular>.65*circular2){
+                p.owner=-1;released=true
+            }
+        }
+        if(released)buildCenters()
+        surfaceReadings = measureOrbits(if(released)surfaceContacts.readings(grains) else measured, mergeable, captures.keys)
         for ((i, c) in captures) grains[i].owner = c.id
         val boundContacts = bridges.filter { (pair, count) ->
             if (count < 3) return@filter false

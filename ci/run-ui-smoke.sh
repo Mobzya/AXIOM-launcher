@@ -29,6 +29,11 @@ if grep -q 'FATAL EXCEPTION' ui-artifacts/optimized-runtime.log; then
     exit 1
 fi
 
+# Measure a short interval after startup before video capture adds work.
+adb shell dumpsys gfxinfo dev.axiom.launcher reset > /dev/null
+sleep 10
+adb shell dumpsys gfxinfo dev.axiom.launcher > ui-artifacts/optimized-warm-frame-timing.txt
+
 # Optional evidence from the running optimized APK.
 if timeout 40s adb shell screenrecord --time-limit 30 /sdcard/axiom-smoke.mp4; then
     adb pull /sdcard/axiom-smoke.mp4 ui-artifacts/optimized-motion.mp4 || true

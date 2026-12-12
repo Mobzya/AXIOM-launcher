@@ -131,7 +131,8 @@ internal class AstronomicalUniverse {
         val externalEnergy:Double = 0.0,
         val exposureSerial:Int = -1,
         val exposedIds:IntArray = IntArray(0),
-        val externalFrontEnergy: Double = 0.0
+        val externalFrontEnergy: Double = 0.0,
+        val nextId: Int = 0
     )
 
     fun snapshot(): Snapshot {
@@ -150,7 +151,7 @@ internal class AstronomicalUniverse {
         }
         return Snapshot(v, h, m, tick, pulseKey, centralRadius.toMap(),
             reactions,phaseTransitions,radiatedHeat,externalRadiationEnergy,exposureSerial,exposedGrains.toIntArray(),
-            externalFrontEnergy)
+            externalFrontEnergy,nextId)
     }
 
     fun restore(frame: Snapshot) {
@@ -167,7 +168,7 @@ internal class AstronomicalUniverse {
                 frame.metadata[b + 1])
             grains.add(p)
         }
-        nextId = (grains.maxOfOrNull { it.id } ?: 0) + 1
+        nextId = max(frame.nextId,(grains.maxOfOrNull { it.id } ?: 0) + 1)
         tick = frame.tick; pulseKey = frame.pulseKey
         reactions = frame.reactions; phaseTransitions = frame.phaseTransitions
         radiatedHeat = frame.radiatedHeat

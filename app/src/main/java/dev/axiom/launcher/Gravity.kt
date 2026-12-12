@@ -110,14 +110,14 @@ internal class Gravity(private val p: List<Packet>, private val theta: Double = 
 internal class Dynamics(val w: LivingWorld) {
     val gravity = Gravity(w.packets)
     private val grid = Neighbors(w.packets)
-    init { gravity.evaluate(w.gravity) }
+    private val medium = Continuum(w,grid)
+    init { gravity.evaluate(w.gravity); medium.measure() }
     fun step() {
         for (p in w.packets) {
             p.vx += DT*.5*p.ax
             p.vy += DT*.5*p.ay
-            p.x += DT*p.vx
-            p.y += DT*p.vy
         }
+        medium.advance()
         gravity.evaluate(w.gravity)
         for (p in w.packets) {
             p.vx += DT*.5*p.ax

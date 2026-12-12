@@ -48,6 +48,7 @@ internal class SkyField {
                 for (a in j until j+stride) for (b in i until i+stride) mass[a*width+b]=g
             }
         } else for (p in w.packets) {
+            if(v.mode==0 && p.compact==CelestialNature.BLACK_HOLE) continue
             val x = (p.x-v.x)*scale+width/2
             val y = (p.y-v.y)*scale+height/2
             val r = (p.radius*scale*6).coerceIn(if (p.phase>=2) 6.0 else 3.0,18.0)

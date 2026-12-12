@@ -105,6 +105,7 @@ internal fun CosmicEnvironment(
     val counts = remember { IntArray(bins) }
     val offsets = remember { IntArray(bins) }
     val cursors = remember { IntArray(bins) }
+    val radiusSums=remember{FloatArray(bins)}
     val capacity = MatterMode.DETAILED.maxParticles
     val visiblePoints = remember { FloatArray(capacity * 2) }
     val packedPoints = remember { FloatArray(capacity * 2) }
@@ -264,6 +265,7 @@ internal fun CosmicEnvironment(
         val old = snapshot.previous
         val canBlend = blend < 1f
         java.util.Arrays.fill(counts, 0)
+        radiusSums.fill(0f)
         var visible = 0
         var i = 0
         while (i + 3 < frame.size && visible < capacity) {
@@ -278,11 +280,14 @@ internal fun CosmicEnvironment(
                 material in materials.indices) {
                 visiblePoints[visible * 2] = px
                 visiblePoints[visible * 2 + 1] = py
-                val temp=snapshot.temperatures.getOrElse(i/4){300f}
+                val targetTemp=snapshot.temperatures.getOrElse(i/4){300f}
+                val oldTemp=if(hasPrevious)snapshot.previousTemperatures.getOrElse(previous/4){targetTemp} else targetTemp
+                val temp=oldTemp+(targetTemp-oldTemp)*blend
                 val level=when {temp<180->0;temp<400->1;temp<750->2;temp<1300->3;temp<2200->4;temp<4000->5;temp<8000->6;else->7}
                 val bin=material*heatLevels+level
                 pointMaterials[visible++] = bin
                 counts[bin] += 2
+                radiusSums[bin]+=frame[i+2]
             }
             i += 4
         }
@@ -408,7 +413,8 @@ internal fun CosmicEnvironment(
                 if (count == 0) continue
                 val paint = nativePaints[k]
                 val gas=materials[k/heatLevels].gas;val heat=k%heatLevels
-                val base=(if(gas) 1.7f else 2.35f)*density
+                val packetSize=(radiusSums[k]/(count/2)).coerceIn(.65f,1.55f)
+                val base=(if(gas) 1.6f else 2.15f)*density*packetSize
                 if(!interacting && !reducedPower && heat>=3) {
                     paint.strokeWidth=base*(if(heat>=5)3.5f else 2.2f)
                     paint.alpha=(dim*(12+heat*3)).toInt().coerceIn(0,255)

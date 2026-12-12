@@ -123,7 +123,7 @@ internal object AxiomBackup {
 
 internal fun loadObservation(prefs: android.content.SharedPreferences, world: CosmicWorld) {
     world.configureObservation(
-        events=prefs.getBoolean("auto_events",true),
+        events=if(world.continuous)prefs.getBoolean("continuous_external_events",false) else prefs.getBoolean("auto_events",true),
         trails=prefs.getBoolean("orbit_trails",!world.continuous),
         vectors=prefs.getBoolean("velocity_vectors",false),
         motion=prefs.getBoolean("reduced_motion",false),
@@ -145,7 +145,7 @@ internal fun loadObservation(prefs: android.content.SharedPreferences, world: Co
 }
 
 internal fun saveObservation(prefs: android.content.SharedPreferences, world: CosmicWorld) {
-    prefs.edit().putBoolean("auto_events",world.automaticEvents)
+    prefs.edit().putBoolean(if(world.continuous)"continuous_external_events" else "auto_events",world.automaticEvents)
         .putString("event_cadence",world.eventCadence.name)
         .putBoolean("orbit_trails",world.showTrails)
         .putBoolean("velocity_vectors",world.showVectors)

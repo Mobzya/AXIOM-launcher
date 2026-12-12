@@ -1338,9 +1338,9 @@ internal class AstronomicalUniverse {
                 val c = centersById[p.owner] ?: continue
                 val distance = hypot(p.x-c.x, p.y-c.y)
                 val speed = hypot(p.vx-c.vx, p.vy-c.vy)
-                if (distance > c.r * 2.6 &&
-                    speed > if (p.material.gas) .10 else .16)
-                    p.owner = -1
+                val outward=(p.x-c.x)*(p.vx-c.vx)+(p.y-c.y)*(p.vy-c.vy)>0
+                val unbound=.5*speed*speed>gConstant*gravity*c.mass/sqrt(distance*distance+orbitalSoft2)
+                if (if(continuumPhysics) distance>c.r*2.2 && outward && unbound else distance>c.r*2.6 && speed>(if(p.material.gas).10 else .16))p.owner=-1
             }
         }
     }

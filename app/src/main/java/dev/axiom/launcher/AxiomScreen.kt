@@ -467,7 +467,9 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
                         contentAlignment=Alignment.Center) { AxiomAppIcon(app,34.dp) }
                 }
             }
-            val inspected=world.bodies.firstOrNull {it.id==world.selectedBody?.id}
+            val inspected = world.selectedBody?.let { selected ->
+                world.bodies.firstOrNull { it.id == selected.id }
+            }
             if(inspected!=null) Column(Modifier.align(Alignment.BottomStart)
                 .padding(start=25.dp,bottom=273.dp)
                 .clip(RoundedCornerShape(14.dp)).background(AX_GLASS)

@@ -49,6 +49,18 @@ class CollisionAndStellarRegressionTest {
         assertEquals(before.momentumX, after.momentumX, 1e-9)
     }
 
+    @Test fun gasPressureReachesBeyondTheMechanicalContactGrid() {
+        val a = AstronomicalUniverse().apply { continuumPhysics = true }
+        a.grains.add(grain(1, .49725f, .5f, 1, MatterMaterial.HELIUM, heat = .00002))
+        a.grains.add(grain(5, .50275f, .5f, 2))
+        val before = a.totals()
+        a.step(1f / 60, 0f)
+        val after = a.totals()
+        assertTrue(a.grains[0].vx < 0 && a.grains[1].vx > 0)
+        assertEquals(before.kinetic + before.internal, after.kinetic + after.internal, 1e-10)
+        assertEquals(before.momentumX, after.momentumX, 1e-9)
+    }
+
     @Test fun thermalFrontCannotExceedImpactEnergyBudget() {
         val a=AstronomicalUniverse()
         a.grains.add(grain(1,.5f,.5f,1,heat=.4))

@@ -1222,8 +1222,8 @@ internal class AstronomicalUniverse {
         val beginning = System.nanoTime()
         contactStart = if (continuumPhysics) (tick.toLong() * 47 % grains.size).toInt() else 0
         var maxRadius = 0.0
+        var diffuseInteractions = false
         if (continuumPhysics) {
-            var hasGas = false
             var unowned = 0
             for (i in grains.indices) {
                 val p = grains[i]
@@ -1231,10 +1231,11 @@ internal class AstronomicalUniverse {
                 val radius = if (compact) p.collisionRadius else p.packingRadius
                 packedRadii[i] = radius
                 maxRadius = max(maxRadius, radius)
-                hasGas = hasGas || p.material.gas
+                diffuseInteractions = diffuseInteractions || (!fluidEnabled && p.material.gas)
                 if (p.owner < 0) unowned++
             }
-            maxContactRange = if (hasGas || unowned > 1) max(.006, 2 * maxRadius) else 2 * maxRadius
+            diffuseInteractions = diffuseInteractions || unowned > 1
+            maxContactRange = 2 * maxRadius
             contactSize = max(max(.001, maxContactRange), 2 * travel.toDouble())
         } else {
             contactSize = .0072
@@ -1308,39 +1309,12 @@ internal class AstronomicalUniverse {
                         }
                         if (!close && fraction == 1.0) continue
                         contactVisits++
-                        val loose = p.owner < 0 && q.owner < 0
-                        if(continuumPhysics && !fluidEnabled && close && r2<.006*.006 && (tick+p.id*31+q.id*17).and(3)==0)gasPressure(p,q,h*.25)
-                        if (r2 >= radius2 && fraction == 1.0 && !loose) continue
-                        val r = sqrt(max(r2.toDouble(), 1e-16))
-                        if (loose && fraction == 1.0 && r > 1e-7 && r < .006 &&
-                            (p.vx-q.vx)*(p.vx-q.vx)+(p.vy-q.vy)*(p.vy-q.vy) < .065f*.065f) {
-                            val nx = dx/r; val ny = dy/r
-                            val invA = 1.0/p.mass
-                            val invB = 1.0/q.mass
-                            val mu = 1.0/(invA+invB)
-                            val dp = (if(continuumPhysics).012 else .035) * accretionBoost *
-                                mu * h * (1.0-r/.006)
-                            p.vx = (p.vx+dp*invA*nx).toFloat()
-                            p.vy = (p.vy+dp*invA*ny).toFloat()
-                            q.vx = (q.vx-dp*invB*nx).toFloat()
-                            q.vy = (q.vy-dp*invB*ny).toFloat()
-                            // Low-speed inelastic dust sticking: symmetric
-                            // velocity relaxation with lost energy as heat.
-                            val rvx = (q.vx-p.vx).toDouble()
-                            val rvy = (q.vy-p.vy).toDouble()
-                            val damping = stickingDamping
-                            val normalSpeed = rvx*nx+rvy*ny
-                            val jx = mu*damping*normalSpeed*nx
-                            val jy = mu*damping*normalSpeed*ny
-                            p.vx = (p.vx+jx*invA).toFloat()
-                            p.vy = (p.vy+jy*invA).toFloat()
-                            q.vx = (q.vx-jx*invB).toFloat()
-                            q.vy = (q.vy-jy*invB).toFloat()
-                            val lost = .5*mu*normalSpeed*normalSpeed *
-                                (2*damping-damping*damping)
-                            p.heat += lost*.5; q.heat += lost*.5
+                        if (!continuumPhysics && p.owner < 0 && q.owner < 0 && fraction == 1.0 && r2 < .006 * .006) {
+                            stickDust(p, q, dx.toDouble(), dy.toDouble(), r2.toDouble(),
+                                .035 * accretionBoost * h, stickingDamping)
                         }
                         if (r2 >= radius2 && fraction == 1.0) continue
+                        val r = sqrt(max(r2.toDouble(), 1e-16))
                         val normalX: Double
                         val normalY: Double
                         if (fraction < 1.0) {
@@ -1464,7 +1438,75 @@ internal class AstronomicalUniverse {
                 if(relaxPacking()<=grains.size/64)break
             }
         }
+        if (diffuseInteractions) diffuseContacts(h, .012 * accretionBoost * h, stickingDamping)
         lastContactMs = (System.nanoTime()-beginning)/1e6
+    }
+
+    /** Gas pressure and slow loose-dust attraction use a wider neighborhood
+     * than mechanical contacts. Only packets eligible for these forces query it. */
+    private fun diffuseContacts(h: Double, stickingStrength: Double, damping: Double) {
+        contactSize = .006
+        indexContacts()
+        val gasEnabled = !fluidEnabled
+        for (rank in grains.indices) {
+            val i = contactIndex(rank)
+            val p = grains[i]
+            val gas = gasEnabled && p.material.gas
+            val loose = p.owner < 0
+            if (!gas && !loose) continue
+            val rotation = (tick + p.id) and 7
+            for (slot in 0..8) {
+                val index = if (slot == 0) 0 else 1 + ((slot - 1 + rotation) and 7)
+                val x = cxCell[i] + contactOffsets[index * 2]
+                val y = cyCell[i] + contactOffsets[index * 2 + 1]
+                var j = cellHeads[hash(x, y)]
+                var visits = 0
+                while (j >= 0) {
+                    val other = j
+                    j = next[j]
+                    if (other == i || cxCell[other] != x || cyCell[other] != y) continue
+                    val q = grains[other]
+                    val otherRank = contactRank(other)
+                    val pressure = gas && (!q.material.gas || otherRank > rank)
+                    val sticking = loose && q.owner < 0 && otherRank > rank
+                    if (!pressure && !sticking) continue
+                    if (++visits > 48) break
+                    val dx = (q.x - p.x).toDouble()
+                    val dy = (q.y - p.y).toDouble()
+                    val distance2 = dx * dx + dy * dy
+                    if (distance2 >= .006 * .006) continue
+                    contactVisits++
+                    if (pressure) {
+                        val phase = if (rank < otherRank) p.id * 31 + q.id * 17 else q.id * 31 + p.id * 17
+                        if (((tick + phase) and 3) == 0) gasPressure(p, q, h * .25)
+                    }
+                    if (sticking) stickDust(p, q, dx, dy, distance2, stickingStrength, damping)
+                }
+            }
+        }
+    }
+
+    private fun stickDust(p: SandGrain, q: SandGrain, dx: Double, dy: Double,
+        distance2: Double, strength: Double, damping: Double) {
+        val rvx = (q.vx - p.vx).toDouble()
+        val rvy = (q.vy - p.vy).toDouble()
+        if (distance2 <= 1e-14 || rvx * rvx + rvy * rvy >= .065 * .065) return
+        val distance = sqrt(distance2)
+        val nx = dx / distance
+        val ny = dy / distance
+        val invA = 1.0 / p.mass
+        val invB = 1.0 / q.mass
+        val reducedMass = 1.0 / (invA + invB)
+        val attraction = strength * reducedMass * (1 - distance / .006)
+        val afterAttraction = rvx * nx + rvy * ny - attraction / reducedMass
+        val impulse = attraction + reducedMass * damping * afterAttraction
+        p.vx = (p.vx + impulse * invA * nx).toFloat()
+        p.vy = (p.vy + impulse * invA * ny).toFloat()
+        q.vx = (q.vx - impulse * invB * nx).toFloat()
+        q.vy = (q.vy - impulse * invB * ny).toFloat()
+        val lost = .5 * reducedMass * afterAttraction * afterAttraction * (2 * damping - damping * damping)
+        p.heat += lost * .5
+        q.heat += lost * .5
     }
 
     private fun overlapDirection(p: SandGrain, q: SandGrain): Int {

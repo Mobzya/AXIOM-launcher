@@ -568,7 +568,7 @@ internal fun SectionIntro(title:String,description:String) {
 }
 
 @Composable
-internal fun Metric(label:String,value:String,modifier:Modifier) {
+internal fun Metric(label:String,value:String,modifier:Modifier=Modifier) {
     Column(modifier.clip(RoundedCornerShape(16.dp)).background(AX_SURFACE).padding(14.dp),
         verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Text(label,color=AX_GRAY,fontSize=9.sp,letterSpacing=.5.sp)

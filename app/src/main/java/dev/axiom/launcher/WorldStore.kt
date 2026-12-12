@@ -15,7 +15,7 @@ internal object Checkpoint {
     const val LIMIT = 1024*1024
     fun encode(w: LivingWorld): ByteArray {
         val data = binary {
-            writeInt(2) // schema
+            writeInt(3) // schema
             writeInt(1) // engine
             writeInt(1) // genesis
             writeUTF(w.id)
@@ -48,6 +48,10 @@ internal object Checkpoint {
                 writeInt(p.streak)
             }
             LifeCheckpoint.write(this,w)
+            val g=w.gravityLearner.snapshot()
+            writeDouble(g.xx);writeDouble(g.xy);writeDouble(g.errors);writeDouble(g.signals);writeInt(g.count)
+            val q=w.quantum.snapshot()
+            writeDouble(q.x);writeDouble(q.y);writeDouble(q.z);writeInt(q.count);writeInt(q.left);writeInt(q.last ?: -1)
         }
         return binary { writeLong(checksum(data)); write(data) }
     }
@@ -57,7 +61,7 @@ internal object Checkpoint {
         return DataInputStream(bytes.inputStream()).run {
             require(readLong() == checksum(bytes.copyOfRange(8,bytes.size))) { "Ошибка CRC" }
             val schema=readInt()
-            if (schema !in 1..2 || readInt()!=1 || readInt()!=1) throw UnknownFormat()
+            if (schema !in 1..3 || readInt()!=1 || readInt()!=1) throw UnknownFormat()
             val id = readUTF().also { require(UUID.fromString(it).toString()==it) }
             val w = LivingWorld(readLong(),ArrayList(),if (copy) UUID.randomUUID().toString() else id,readLong())
             w.saved = readLong()
@@ -81,7 +85,15 @@ internal object Checkpoint {
                 require(p.water in 0.0..p.mass && p.owner in 0 until w.nextBody && p.streak in -5..5)
                 w.packets.add(p)
             }
-            if (schema==2) LifeCheckpoint.read(this,w)
+            if (schema>=2) LifeCheckpoint.read(this,w)
+            if(schema>=3) {
+                val g=GravityLearner.Snapshot(readDouble(),readDouble(),readDouble(),readDouble(),readInt())
+                require(g.xx.isFinite() && g.xx>0 && g.xy.isFinite() && g.errors.isFinite() && g.errors>=0 && g.signals.isFinite() && g.signals>=0 && g.count>=0)
+                w.gravityLearner.restore(g)
+                val x=readDouble();val y=readDouble();val z=readDouble();val count=readInt();val left=readInt();val last=readInt()
+                require(x.isFinite() && y.isFinite() && z.isFinite() && x*x+y*y+z*z<=1.000001 && count>=0 && left in 0..count && last in -1..1)
+                w.quantum.restore(QuantumExperiment.Snapshot(x,y,z,count,left,last.takeIf { it>=0 }))
+            }
             require(available()==0)
             w
         }

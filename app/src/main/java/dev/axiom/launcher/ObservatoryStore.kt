@@ -1,0 +1,124 @@
+package dev.axiom.launcher
+
+import java.io.*
+import java.util.UUID
+import java.util.zip.CRC32
+import kotlin.math.*
+
+/** Versioned private world archive, independent of launcher preferences.
+ * No object deserialization, no dependencies on the abandoned engine. */
+internal data class ObservatorySnapshot(
+    val id:String,val seed:Long,val elapsed:Float,val speed:Float,val nextBody:Int,
+    val eventSerial:Int,val particles:AstronomicalUniverse.Snapshot,val bodies:List<CelestialBody>,
+    val life:CivilizationSimulation.Snapshot,val quantum:QuantumExperiment.Snapshot,
+    val episode:CosmicEpisode,val radiation:Map<Int,Float>,val doseSerial:Int,val exposed:Set<Int>,
+    val history:List<String>,val escapedMass:Double,val escapedHeat:Double,
+    val gravity:Float,val learner:GravityLearner.Snapshot,val stellarFuel:Map<Int,Double>
+)
+internal object ObservatoryCodec {
+    private const val MAGIC=0x41584f32
+    private const val LIMIT=2_000_000
+    fun encode(s:ObservatorySnapshot):ByteArray {
+        val bytes=ByteArrayOutputStream()
+        DataOutputStream(bytes).use { o -> with(o) {
+            writeInt(MAGIC);writeInt(1);writeUTF(s.id);writeLong(s.seed)
+            writeFloat(s.elapsed);writeFloat(s.speed);writeInt(s.nextBody);writeInt(s.eventSerial)
+            val p=s.particles
+            writeInt(p.heat.size);p.values.forEach { writeFloat(it) };p.heat.forEach { writeDouble(it) };p.metadata.forEach { writeInt(it) }
+            writeInt(p.tick);writeInt(p.pulseKey);writeInt(p.radii.size)
+            p.radii.toSortedMap().forEach { (k,v)->writeInt(k);writeDouble(v) }
+            writeInt(p.reactions);writeInt(p.phaseTransitions);writeDouble(p.radiatedHeat);writeDouble(p.externalEnergy)
+            writeInt(p.exposureSerial);writeInt(p.exposedIds.size);p.exposedIds.sorted().forEach { writeInt(it) };writeDouble(p.externalFrontEnergy)
+            writeInt(s.bodies.size)
+            for(b in s.bodies) {
+                writeInt(b.id);writeInt(b.kind);listOf(b.mass,b.depth,b.x,b.y,b.vx,b.vy,b.rotation,b.age,b.lifetime,b.sizeFactor).forEach { writeFloat(it) }
+                writeUTF(b.material.name);writeFloat(b.temperature);writeUTF(b.stellarClass.name);writeUTF(b.nature.name)
+                writeDouble(b.spinAngularMomentum);writeFloat(b.climateFactor);writeBoolean(b.subsurfaceOcean)
+            }
+            val l=s.life;val a=l.reading
+            writeInt(l.nextId);listOf(l.emergence,l.studyTimer,l.aimX,l.aimY).forEach { writeFloat(it) };writeDouble(l.aimError)
+            listOf(a.launches,a.interceptions,a.misses,a.extinct,a.aimSamples,a.settlements).forEach { writeInt(it) }
+            writeInt(a.colonies.size)
+            for(c in a.colonies) { writeInt(c.id);writeInt(c.faction);writeInt(c.bodyId);writeDouble(c.population);writeDouble(c.resources);writeDouble(c.technology);writeFloat(c.age);writeFloat(c.cooldown) }
+            writeInt(a.ships.size)
+            for(t in a.ships) {
+                listOf(t.id,t.faction,t.source,t.target).forEach { writeInt(it) };writeUTF(t.mission.name)
+                listOf(t.x,t.y,t.vx,t.vy,t.fuel).forEach { writeFloat(it) };writeDouble(t.passengers);writeDouble(t.energy)
+                listOf(t.age,t.aimX,t.aimY,t.closest,t.missX,t.missY).forEach { writeFloat(it) }
+            }
+            writeInt(a.flashes.size);for(f in a.flashes) {writeFloat(f.x);writeFloat(f.y);writeBoolean(f.success);writeFloat(f.age)}
+            writeInt(a.history.size);a.history.forEach {writeUTF(it)}
+            writeInt(l.pending.size);l.pending.toSortedMap().forEach { (k,v)->writeInt(k);v.first.forEach {writeDouble(it)};writeDouble(v.second) }
+            l.learner.weights.forEach {writeDouble(it)};writeInt(l.learner.samples);writeDouble(l.learner.errors)
+            val q=s.quantum;writeDouble(q.x);writeDouble(q.y);writeDouble(q.z);writeInt(q.count);writeInt(q.left);writeInt(q.last ?: -1)
+            val e=s.episode;writeUTF(e.kind.name);writeFloat(e.age);writeFloat(e.duration);writeFloat(e.x);writeFloat(e.y);writeInt(e.serial);writeUTF(e.intensity.name);writeFloat(e.axis);writeInt(e.sourceOwner)
+            writeInt(s.radiation.size);s.radiation.toSortedMap().forEach { (k,v)->writeInt(k);writeFloat(v) }
+            writeInt(s.doseSerial);writeInt(s.exposed.size);s.exposed.sorted().forEach {writeInt(it)}
+            writeInt(s.history.size);s.history.forEach {writeUTF(it)}
+            writeDouble(s.escapedMass);writeDouble(s.escapedHeat);writeFloat(s.gravity)
+            val g=s.learner;writeDouble(g.xx);writeDouble(g.xy);writeDouble(g.errors);writeDouble(g.signals);writeInt(g.count)
+            writeInt(s.stellarFuel.size);s.stellarFuel.toSortedMap().forEach { (k,v)->writeInt(k);writeDouble(v) }
+        } }
+        val payload=bytes.toByteArray();require(payload.size<LIMIT)
+        return ByteArrayOutputStream().also { b->DataOutputStream(b).use {it.writeLong(CRC32().apply {update(payload)}.value);it.write(payload)} }.toByteArray()
+    }
+    fun decode(bytes:ByteArray):ObservatorySnapshot {
+        require(bytes.size in 24..LIMIT)
+        return DataInputStream(ByteArrayInputStream(bytes)).use { i -> with(i) {
+            require(readLong()==CRC32().apply {update(bytes,8,bytes.size-8)}.value)
+            require(readInt()==MAGIC && readInt()==1)
+            fun count(max:Int)=readInt().also {require(it in 0..max)}
+            fun f()=readFloat().also {require(it.isFinite())}
+            fun d()=readDouble().also {require(it.isFinite())}
+            fun pos()=d().also {require(it>=0)}
+            val id=readUTF().also {require(UUID.fromString(it).toString()==it)}
+            val seed=readLong();val elapsed=f();val speed=f();val next=readInt();val serial=readInt()
+            require(elapsed>=0 && speed in 0f..2f && next>0)
+            val n=count(4800);val values=FloatArray(n*5){f()};val heat=DoubleArray(n){pos()};val meta=IntArray(n*3){readInt()}
+            for(k in 0 until n){require(values[k*5+4]>0 && meta[k*3]>0 && meta[k*3+2] in MatterMaterial.entries.indices)}
+            require((0 until n).map {meta[it*3]}.distinct().size==n)
+            val tick=readInt();val pulse=readInt();val radii=buildMap {repeat(count(4800)){put(readInt(),pos())}}
+            val reactions=readInt();val phases=readInt();val radiated=pos();val external=d();val es=readInt()
+            val ids=IntArray(count(4800)){readInt()};val front=d()
+            val p=AstronomicalUniverse.Snapshot(values,heat,meta,tick,pulse,radii,reactions,phases,radiated,external,es,ids,front)
+            val bodies=List(count(4800)){
+                CelestialBody(readInt(),readInt(),f(),f(),f(),f(),f(),f(),f(),f(),f(),f(),MatterMaterial.valueOf(readUTF()),f(),
+                    StellarClass.valueOf(readUTF()),CelestialNature.valueOf(readUTF()),d(),f(),readBoolean())
+            }
+            val lid=readInt();val emergence=f();val study=f();val ax=f();val ay=f();val aim=pos()
+            val launches=readInt();val interceptions=readInt();val misses=readInt();val extinct=readInt();val samples=readInt();val settlements=readInt()
+            val colonies=List(count(16)){Colony(readInt(),count(3),readInt(),pos(),pos(),pos(),f(),f())}
+            val ships=List(count(64)){Starship(readInt(),count(3),readInt(),readInt(),Mission.valueOf(readUTF()),f(),f(),f(),f(),f(),pos(),pos(),f(),f(),f(),readFloat().also {require(!it.isNaN())},f(),f())}
+            val flashes=List(count(16)){LifeFlash(f(),f(),readBoolean(),f())}
+            val history=List(count(14)){readUTF()}
+            val pending=buildMap {repeat(count(16)){put(readInt(),DoubleArray(5){d()} to d())}}
+            val sl=SurvivalLearner.Snapshot(DoubleArray(5){d()},readInt(),pos())
+            val life=CivilizationSimulation.Snapshot(CivilizationReading(colonies,ships,flashes,history,launches,interceptions,misses,extinct,sl.samples,null,samples,null,settlements),lid,emergence,study,ax,ay,aim,pending,sl)
+            val q=QuantumExperiment.Snapshot(d(),d(),d(),readInt(),readInt(),readInt().takeIf {it>=0})
+            val e=CosmicEpisode(CosmicEventKind.valueOf(readUTF()),f(),f(),f(),f(),readInt(),CosmicEventIntensity.valueOf(readUTF()),f(),readInt())
+            require(e.duration>0)
+            val dose=buildMap {repeat(count(4800)){put(readInt(),f())}}
+            val ds=readInt();val exposed=List(count(4800)){readInt()}.toSet()
+            val events=List(count(256)){readUTF()}
+            val lost=pos();val lostHeat=pos();val gravity=f()
+            val learner=GravityLearner.Snapshot(d(),d(),pos(),pos(),readInt())
+            val fuel=buildMap {repeat(count(4800)){put(readInt(),pos())}}
+            require(available()==0)
+            ObservatorySnapshot(id,seed,elapsed,speed,next,serial,p,bodies,life,q,e,dose,ds,exposed,events,lost,lostHeat,gravity,learner,fuel)
+        } }
+    }
+}
+internal class ObservatoryStore(private val dir:File) {
+    private val active=File(dir,"active")
+    private fun file(id:String):File {require(UUID.fromString(id).toString()==id);return File(dir,"$id.ax27")}
+    @Synchronized fun save(s:ObservatorySnapshot) {
+        check(dir.isDirectory || dir.mkdirs());atomic(file(s.id),ObservatoryCodec.encode(s));atomic(active,s.id.toByteArray())
+    }
+    @Synchronized fun open():ObservatorySnapshot? = if(active.exists()) load(active.readText()) else null
+    @Synchronized fun load(id:String):ObservatorySnapshot {val f=file(id);require(f.length() in 24..2_000_000);return ObservatoryCodec.decode(f.readBytes())}
+    @Synchronized fun archiveIds():List<String> = dir.listFiles()?.filter {it.extension=="ax27"}?.sortedByDescending {it.lastModified()}?.map {it.nameWithoutExtension} ?: emptyList()
+    private fun atomic(f:File,bytes:ByteArray) {
+        val tmp=File(dir,f.name+".tmp");FileOutputStream(tmp).use {it.write(bytes);it.fd.sync()}
+        java.nio.file.Files.move(tmp.toPath(),f.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING,java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+    }
+}

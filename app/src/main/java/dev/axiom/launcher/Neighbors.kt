@@ -56,15 +56,17 @@ internal class Neighbors(val p: List<Packet>) {
         pairs { i,j,_,_,r2 ->
             val a = p[i]
             val b = p[j]
+            if(a.isCompact || b.isCompact) return@pairs
             val v2 = (a.vx-b.vx).pow(2)+(a.vy-b.vy).pow(2)
             if (r2<h*h*.36 && v2*.5<G0*w.gravity*(a.mass+b.mass)/sqrt(r2+SOFT2)) {
                 parent[root(i)] = root(j)
             }
         }
-        val used = HashSet<Int>()
+        val used = p.filter { it.isCompact }.mapTo(HashSet<Int>()) { it.owner }
         val previous = p.filter { it.owner>0 }.groupBy { it.owner }
         val groups = p.indices.groupBy { root(it) }.values.sortedByDescending { it.size }
         for (group in groups) {
+            if(group.any { p[it].isCompact }) continue
             val m = group.sumOf { p[it].mass }
             val vx = group.sumOf { p[it].mass*p[it].vx }/m
             val vy = group.sumOf { p[it].mass*p[it].vy }/m

@@ -63,6 +63,10 @@ internal class GravityLearner {
     val reading get() = LearningReading(count, xy/xx,
         if (count >= 24 && signals > 1e-12) sqrt(errors/signals) else null, xx)
 
+    data class Snapshot(val xx:Double,val xy:Double,val errors:Double,val signals:Double,val count:Int)
+    fun snapshot()=Snapshot(xx,xy,errors,signals,count)
+    fun restore(s:Snapshot) { xx=s.xx; xy=s.xy; errors=s.errors; signals=s.signals; count=s.count }
+
     fun observe(before: List<CelestialBody>, after: List<CelestialBody>, dt: Float) {
         if (dt <= 0f || !dt.isFinite()) return
         for (p in before) {

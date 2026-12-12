@@ -76,7 +76,6 @@ internal fun AxiomTerminal(
     onProfile: () -> Boolean,
     onEvent: (CosmicEventKind) -> Unit,
     onSurprise: () -> Unit,
-    onDepth: (Float) -> Unit,
     onGravity: (Float) -> Unit,
     onReset: () -> Unit,
     onSpawn: () -> Unit,
@@ -156,10 +155,6 @@ internal fun AxiomTerminal(
             is AxCommand.Event -> {
                 if (parsed.kind == null) onSurprise() else onEvent(parsed.kind)
                 append("Сценарий: ${parsed.kind?.name ?: "случайный"}  ✓")
-            }
-            is AxCommand.Depth -> {
-                onDepth(parsed.delta)
-                append("Сдвиг перспективы: ${parsed.delta} ✓")
             }
             is AxCommand.Gravity -> {
                 onGravity(parsed.value)

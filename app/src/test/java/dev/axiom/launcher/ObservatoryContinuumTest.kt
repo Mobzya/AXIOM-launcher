@@ -15,6 +15,27 @@ class ObservatoryContinuumTest {
         assertEquals(before.mass,sand.totals().mass+escaped.first,1e-10)
         assertEquals(before.internal,sand.totals().internal+escaped.second,1e-12)
     }
+    @Test fun shortTimingBacklogIsRecoveredButDoesNotCarryAcrossPause() {
+        val root = Files.createTempDirectory("axiom-clock-budget").toFile()
+        try {
+            val world = CosmicWorld(store = ObservatoryStore(root))
+            world.step(.1f, maxSubsteps = 1)
+            assertEquals(1f / 60, world.elapsed, 1e-6f)
+            repeat(5) { world.step(.000001f, maxSubsteps = 1) }
+            assertEquals(.1f, world.elapsed, 1e-6f)
+
+            world.step(.1f, maxSubsteps = 1)
+            world.updateTimeScale(0f)
+            val pausedAt = world.elapsed
+            world.step(.1f)
+            world.updateTimeScale(1f)
+            world.step(.001f)
+            assertEquals(pausedAt, world.elapsed, 1e-6f)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun savedWorldSurvivesRestartAndNeverChangesWithDetailOrPreset() {
         val root=Files.createTempDirectory("axiom-observatory").toFile()
         try {

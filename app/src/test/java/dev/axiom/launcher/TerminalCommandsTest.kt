@@ -5,6 +5,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TerminalCommandsTest {
+    @Test fun legacyCameraCommandsExplainTheFixedPerspective() {
+        assertEquals(AxCommand.Output("Перспектива фиксирована"), parseAxCommand("depth 0.5"))
+        assertEquals(AxCommand.Output("Перспектива фиксирована"), parseAxCommand("parallax"))
+    }
+
     @Test fun safeCommandsParsed() {
         assertTrue(parseAxCommand("help") is AxCommand.Output)
         assertTrue(parseAxCommand("spawn") is AxCommand.Spawn)
@@ -25,7 +30,6 @@ class TerminalCommandsTest {
         assertTrue(parseAxCommand("models") is AxCommand.Output)
         assertTrue(parseAxCommand("timeline") is AxCommand.Timeline)
         assertTrue(parseAxCommand("event unknown") is AxCommand.Output)
-        assertEquals(.5f, (parseAxCommand("depth 0.5") as AxCommand.Depth).delta)
     }
 
     @Test fun arithmeticSupportsParenthesesAndPower() {

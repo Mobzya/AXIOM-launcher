@@ -705,6 +705,7 @@ private fun PersistentWorldPage(world:CosmicWorld) {
     var busy by remember { mutableStateOf(false) }
     var documentStatus by remember { mutableStateOf("") }
     var pendingImport by remember { mutableStateOf<ObservatorySnapshot?>(null) }
+    val ageInQuarters by remember(world) { derivedStateOf { (world.elapsed * 4).toInt() } }
     val resolver = LocalContext.current.contentResolver
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) scope.launch {
@@ -745,7 +746,7 @@ private fun PersistentWorldPage(world:CosmicWorld) {
         OutlinedButton(enabled=!busy,onClick={confirm=true},modifier=Modifier.weight(1f).semantics{contentDescription="Новая вселенная"}) {Text("Новая вселенная",fontSize=12.sp)}
     }
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        Metric("Возраст мира",number(world.elapsed.toDouble(),1)+" с",Modifier.weight(1f))
+        Metric("Возраст мира", number(ageInQuarters / 4.0, 1) + " с", Modifier.weight(1f))
         Metric("Масса в кадре",number(world.telemetry.mass,3),Modifier.weight(1f))
     }
     Text("Улетевшая масса: "+number(world.escapedMass,3)+" · тепло: "+number(world.escapedHeat,5),color=AX_GRAY,fontSize=12.sp)

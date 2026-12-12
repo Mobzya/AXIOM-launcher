@@ -1271,12 +1271,16 @@ internal class CosmicWorld(
     @Synchronized
     fun updateTimeScale(next: Float) {
         require(next.isFinite())
-        timeScale = when {
+        val speed = when {
             next <= .01f -> 0f
             next <= .4f -> .25f
             next <= .75f -> .5f
             next <= 1.5f -> 1f
             else -> 2f
+        }
+        if (timeScale != speed) {
+            accumulator = 0.0
+            timeScale = speed
         }
     }
 
@@ -1474,7 +1478,10 @@ internal class CosmicWorld(
         // Bound catch-up work so a delayed frame can never block input indefinitely.
         val quantum = 1.0/60.0
         val limit=maxSubsteps.coerceIn(1,12)
-        accumulator = (accumulator+dt.coerceAtMost(.1f)*timeScale).coerceAtMost(quantum*limit)
+        // Preserve a small backlog when one frame runs out of CPU budget.
+        // The per-call limit still bounds how much work may run at once.
+        val backlog = if (continuous) .2 else quantum * limit
+        accumulator = (accumulator + dt.coerceAtMost(.1f) * timeScale).coerceAtMost(backlog)
         var count = 0
         while (accumulator+1e-9 >= quantum && count < limit) {
             if(count>0 && System.nanoTime()-startedAt>=budgetNanos)break

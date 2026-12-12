@@ -62,6 +62,19 @@ class ObservatoryUiTest {
             android.util.Log.i("AXIOM_UI", "simulationSeconds=$simSeconds wallSeconds=$wallSeconds ratio=${simSeconds / wallSeconds}")
             assertEquals(a.id, later.id)
             assertTrue("Simulation stopped during extended observation", later.elapsed > b.elapsed + 1)
+            click("Пауза")
+            assertTrue(visible("На паузе"))
+            click("Сохранить мир")
+            android.os.SystemClock.sleep(1200)
+            val pause = store.open()!!
+            assertEquals(0f, pause.speed, 0f)
+            click("Сохранить мир")
+            android.os.SystemClock.sleep(1200)
+            assertEquals(pause.elapsed, store.open()!!.elapsed, 0f)
+            click("1×")
+            click("Сохранить мир")
+            android.os.SystemClock.sleep(1200)
+            assertEquals(1f, store.open()!!.speed, 0f)
             assertTrue(visible("Новая вселенная"))
             click("Новая вселенная")
             click("Создать")
@@ -83,6 +96,47 @@ class ObservatoryUiTest {
             snapshot("06-reopened")
         }
     }
+    @Test fun searchCalculatorTerminalAtlasAndAppearanceAreUsable() {
+        device.setOrientationNatural()
+        val prefs = instrumentation.targetContext.getSharedPreferences("axiom_prefs", android.content.Context.MODE_PRIVATE)
+        val oldTheme = prefs.getString("theme_mode", null)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                assertTrue(visible("Космос"))
+                click("Найти приложение или вычислить…")
+                val query = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000)
+                assertNotNull(query)
+                query!!.setText("=21*2")
+                assertTrue(device.wait(Until.hasObject(By.textStartsWith("= 42")), 10_000))
+                click("×")
+
+                click("Приложения")
+                assertTrue(visible("AXIOM / FLUID INDEX"))
+                click("×")
+
+                click("Консоль")
+                assertTrue(visible("AXIOM / TERMINAL"))
+                val command = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000)
+                assertNotNull(command)
+                command!!.setText("depth 0.5")
+                click("↵")
+                assertTrue(visible("Перспектива фиксирована"))
+                click("×")
+
+                click("Настройки AXIOM")
+                assertTrue(visible("AXIOM / НАСТРОЙКИ"))
+                click("Дневная")
+                device.waitForIdle(1_000)
+                assertEquals("LIGHT", prefs.getString("theme_mode", null))
+                snapshot("09-settings")
+                click("×")
+                assertTrue(visible("Космос"))
+            }
+        } finally {
+            prefs.edit().putString("theme_mode", oldTheme).commit()
+        }
+    }
+
     @Test fun compactLandscapeKeepsLauncherNavigationUsable() {
         device.setOrientationLeft()
         try {

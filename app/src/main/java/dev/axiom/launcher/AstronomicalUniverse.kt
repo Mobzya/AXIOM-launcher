@@ -199,6 +199,29 @@ internal class AstronomicalUniverse {
         return out
     }
 
+    /** An outgoing heat pulse withdraws energy from nearby real matter. */
+    fun emitThermalFront(x:Float,y:Float):ThermalFront? {
+        var energy=0.0
+        for(p in grains) {
+            val dx=p.x-x;val dy=p.y-y
+            if(dx*dx+dy*dy>.022f*.022f)continue
+            val q=p.heat*.035;p.heat-=q;energy+=q
+        }
+        if(energy<=1e-12){radiatedHeat+=energy;return null}
+        return ThermalFront(x,y,0f,energy)
+    }
+    fun advanceThermalFront(front:ThermalFront,dt:Float):ThermalFront? {
+        val outer=front.radius+.18f*dt
+        var remaining=front.energy
+        for(p in grains) {
+            val d=hypot(p.x-front.x,p.y-front.y)
+            if(d<front.radius || d>=outer || remaining<=0)continue
+            val fraction=(p.collisionRadius/(2*PI*max(d.toDouble(),.002))).coerceIn(0.0,.10)
+            val q=min(remaining,front.energy*fraction);p.heat+=q;remaining-=q
+        }
+        if(outer>1.8f || remaining<1e-12){radiatedHeat+=remaining;return null}
+        return front.copy(radius=outer,energy=remaining)
+    }
     fun temperatures():FloatArray=FloatArray(grains.size) { i -> val p=grains[i];(p.heat/(p.mass*.000001)).toFloat().coerceIn(0f,30000f) }
 
     /** Open boundary: remove only grains whose whole disc has crossed the fixed viewport. */

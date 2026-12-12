@@ -59,7 +59,7 @@ internal data class QuantumReading(val leftProbability:Double=.5,val coherence:D
 
 /** Two-level quantum toy: exact unitary Rabi evolution of a density matrix,
  * plus an explicit dephasing channel. No macroscopic planet teleportation. */
-internal class QuantumExperiment(private val random:Random=Random(251)) {
+internal class QuantumExperiment(private var random:Random=Random(251)) {
     private var x=0.0;private var y=0.0;private var z=1.0
     private var measurements=0;private var leftResults=0;private var last:Int?=null
     val reading get()=QuantumReading(((1+z)*.5).coerceIn(0.0,1.0),
@@ -71,6 +71,7 @@ internal class QuantumExperiment(private val random:Random=Random(251)) {
         val nextY=y*c-z*s;z=y*s+z*c;y=nextY
         val decay=exp(-dt*dephasing.coerceIn(0f,2f));x*=decay;y*=decay
     }
+    fun reseed(seed:Long) { random=Random(seed) }
     fun measure():Int {
         val outcome=if(random.nextDouble()<reading.leftProbability)0 else 1
         z=if(outcome==0)1.0 else -1.0;x=0.0;y=0.0

@@ -477,7 +477,7 @@ private fun EnvironmentPage(world:CosmicWorld,onPersist:()->Unit) {
     if(!world.continuous) Toggle("Отражающие границы","Стены почти у краёв всего экрана, включая область над часами",world.wallsEnabled) {
         world.updateWalls(it); onPersist()
     }
-    if(!world.continuous) Toggle("Часы — физическая стена","Контур совпадает с видимыми цифрами и обновляется каждую минуту",world.clockWallsEnabled) {
+    Toggle("Часы — физическая стена","Контур совпадает с видимыми цифрами и обновляется каждую минуту",world.clockWallsEnabled) {
         world.configureCosmos(clockWall=it);onPersist()
     }
     Toggle("Тепловой баланс миров","Нагрев от конечного запаса энергии звезды и охлаждение излучением",world.radiativeClimate) {

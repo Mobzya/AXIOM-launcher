@@ -137,6 +137,14 @@ internal fun BoxScope.UniverseControlPanel(world: UniverseSession,cam: Camera,cl
                         Slider(heat,{ heat=it },valueRange=10f..4000f)
                         Slider(velocity,{ velocity=it },valueRange=-.15f.. .15f)
                         Action("Добавить пакет") { world.intervene("Добавить",cam.center.x,cam.center.y,species,mass,heat,velocity) }
+                        Text("Компактные объекты · явное внешнее вмешательство",color=AX_GRAY,fontSize=12.sp)
+                        var compactMass by remember { mutableFloatStateOf(3f) }
+                        Text("M %.2f".format(compactMass),color=AX_WHITE)
+                        Slider(compactMass,{ compactMass=it },valueRange=.6f..5f)
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            for(nature in listOf(CelestialNature.BLACK_HOLE,CelestialNature.NEUTRON_STAR,CelestialNature.WHITE_DWARF))
+                                Action(nature.title) { world.createCompact(nature,cam.center.x,cam.center.y,compactMass,velocity) }
+                        }
                     }
                     6 -> {
                         val l=s.learning;val q=s.quantum

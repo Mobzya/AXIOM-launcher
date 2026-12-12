@@ -151,7 +151,7 @@ internal class Continuum(val w: LivingWorld, val grid: Neighbors) {
             }
             for (a in p) {
                 a.properties()
-                val power = 2e-12*a.radius*a.radius*a.temperature.pow(4)/(1+a.density/80)
+                val power = if(a.compact==CelestialNature.BLACK_HOLE) 0.0 else 2e-12*a.radius*a.radius*a.temperature.pow(4)/(1+a.density/80)
                 val q = min(.1*a.heat,dt*power)
                 a.heat -= q
                 w.emitted += q

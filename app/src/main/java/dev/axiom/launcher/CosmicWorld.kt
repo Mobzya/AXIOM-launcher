@@ -136,7 +136,7 @@ internal class CosmicWorld(
     // The old cosmetic/bonded matter field remains for older API compatibility.
     // Only sand is integrated and rendered by the active cosmic simulation.
     val matter = MatterField(Random(seed + 109))
-    val sand = AstronomicalUniverse().apply { continuumPhysics=continuous }
+    val sand = AstronomicalUniverse().apply { continuumPhysics=continuous;advancedMatter=continuous }
     // A single immutable snapshot avoids torn old/current reads on the UI.
     // The UI can draw at the native refresh rate while physics runs at a
     // bounded 30/60 Hz on a separate worker.

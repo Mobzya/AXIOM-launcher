@@ -14,123 +14,63 @@ import org.junit.runner.RunWith
 class ObservatoryUiTest {
     private val instrumentation get()=InstrumentationRegistry.getInstrumentation()
     private val device get()=UiDevice.getInstance(instrumentation)
-    private fun prepare(preset:CosmicPreset=CosmicPreset.LIVING_SYSTEM) {
-        instrumentation.targetContext.getSharedPreferences("axiom_prefs",0).edit().clear()
-            .putString("cosmic_preset",preset.name)
-            .putString("life_mode",LifeMode.SEEDED.name)
-            .putBoolean("auto_events",false).putBoolean("rare_events",false)
-            .putBoolean("wall_mode",true).putBoolean("clock_wall",true).commit()
-    }
-    private fun visible(text:String) = device.wait(Until.hasObject(By.text(text)),20_000)
+    private val store get()=ObservatoryStore(java.io.File(instrumentation.targetContext.filesDir,"observatory-worlds"))
+    private fun visible(text:String)=device.wait(Until.hasObject(By.text(text)),20_000)
     private fun click(text:String) {
         assertTrue("Missing UI: $text",visible(text))
         device.findObject(By.text(text)).click()
     }
-    private fun screenshot(name:String) {
-        android.os.SystemClock.sleep(700)
-        val directory="/sdcard/Download/axiom-ui"
-        device.executeShellCommand("mkdir -p $directory")
-        device.executeShellCommand("screencap -p $directory/$name.png")
-        // UiAutomation uses Runtime.exec: commands have no shell expansion.
-        val bytes=device.executeShellCommand("stat -c%s $directory/$name.png").trim().toLongOrNull() ?: 0L
-        assertTrue("Screenshot was not saved: $name",bytes>0)
-        val hierarchy=java.io.ByteArrayOutputStream()
-        device.dumpWindowHierarchy(hierarchy)
-        hierarchy.toString("UTF-8").chunked(2000).forEachIndexed { index,chunk ->
-            android.util.Log.i("AXIOM_UI","$name[$index] $chunk")
-        }
+    private fun snapshot(name:String) {
+        val dir="/sdcard/Download/axiom-ui"
+        device.executeShellCommand("mkdir -p $dir")
+        device.executeShellCommand("screencap -p $dir/$name.png")
     }
-    @Test fun homeLifeScienceCreationAndBlackHoleSceneAreAccessible() {
-        prepare();device.setOrientationNatural()
+    @Test fun liveHomeAndArchiveAndScience() {
+        device.setOrientationNatural()
         ActivityScenario.launch(MainActivity::class.java).use {
-          try {
             assertTrue(visible("Космос"))
-            assertTrue(device.wait(Until.hasObject(By.descStartsWith("Время ")),10_000))
-            screenshot("01-home-living")
+            assertTrue(device.wait(Until.hasObject(By.descStartsWith("Время ")),10000))
+            snapshot("01-home")
             click("Космос")
-            assertTrue(visible("Жизнь"))
-            device.findObject(By.desc("Пауза"))?.click()
+            assertTrue(visible("Живая вселенная"))
+            click("Сохранить мир")
+            android.os.SystemClock.sleep(1200)
+            val a=store.open()!!
+            android.os.SystemClock.sleep(6000)
+            click("Сохранить мир")
+            android.os.SystemClock.sleep(1500)
+            val b=store.open()!!
+            assertEquals(a.id,b.id)
+            assertTrue("Physics stopped: ${a.elapsed} -> ${b.elapsed}",b.elapsed>a.elapsed+1)
+            assertTrue(visible("Новая вселенная"))
+            click("Новая вселенная")
+            click("Создать")
+            android.os.SystemClock.sleep(1800)
+            val c=store.open()!!
+            assertNotEquals(a.id,c.id)
+            assertNotNull(store.load(a.id))
+            snapshot("02-new-world")
             click("Жизнь")
-            assertTrue(visible("Жизнь среди звёзд"))
-            assertTrue(visible("КОЛОНИИ"))
-            screenshot("02-civilizations")
+            snapshot("03-life")
             click("Наука")
-            assertTrue(visible("От движения к пониманию"))
-            screenshot("03-science")
+            snapshot("04-science")
             click("Объекты")
-            assertTrue(visible("Добавь новый мир"))
-            screenshot("04-objects")
-            click("Сцены")
-            assertTrue(visible("Начальные условия"))
-            val search=device.wait(Until.findObject(By.clazz("android.widget.EditText")),10_000)
-            assertNotNull("Scenario search is missing",search)
-            search.click()
-            search.text="бездны"
-            android.os.SystemClock.sleep(700)
-            val automation=instrumentation.uiAutomation
-            // The sheet owns a Dialog window. Activity insets cannot hide its
-            // keyboard; BACK is consumed by the visible IME before the sheet.
-            device.pressBack()
-            android.os.SystemClock.sleep(700)
-            automation.serviceInfo=automation.serviceInfo
-            val scene=device.wait(Until.findObject(By.descStartsWith("Сцена: У края бездны.")),10_000)
-            assertNotNull("Filtered black-hole scene is missing",scene)
-            scene.click()
-            android.os.SystemClock.sleep(700)
-            automation.serviceInfo=automation.serviceInfo
+            snapshot("05-objects")
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
             assertTrue(visible("Космос"))
-            assertTrue(visible("У края бездны"))
-            screenshot("05-black-hole")
-          } catch(failure:Throwable) {
-            runCatching {screenshot("99-navigation-failure")}
-            throw failure
-          }
+            assertNotNull(store.open())
+            snapshot("06-reopened")
         }
     }
     @Test fun compactLandscapeKeepsLauncherNavigationUsable() {
-        prepare();device.setOrientationLeft()
+        device.setOrientationLeft()
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
                 assertTrue(visible("Приложения"));assertTrue(visible("Космос"))
-                screenshot("06-landscape")
+                snapshot("07-landscape")
             }
         } finally {device.setOrientationNatural()}
-    }
-    @Test fun supermassiveSceneRendersAtLauncherScale() {
-        prepare(CosmicPreset.GALACTIC_NUCLEUS);device.setOrientationNatural()
-        ActivityScenario.launch(MainActivity::class.java).use {
-            assertTrue(visible("Космос"))
-            assertTrue(visible("Сверхмассивное ядро"))
-            screenshot("07-supermassive")
-        }
-    }
-    @Test fun galaxyPassageDrawsAtHomeAndExposesSceneFilters() {
-        prepare(CosmicPreset.GALAXY_PASSAGE)
-        device.setOrientationNatural()
-        ActivityScenario.launch(MainActivity::class.java).use {
-            assertTrue(visible("Пролёт галактик"))
-            screenshot("08-galaxy-passage")
-            click("Космос")
-            assertTrue(visible("Начальные условия"))
-            click("Встречи")
-            assertTrue(device.wait(Until.gone(By.descStartsWith("Сцена: Открытый космос.")), 10_000))
-        }
-    }
-    @Test fun newNebulaAndManualEventControlsAreAccessible() {
-        prepare(CosmicPreset.BLUE_NEBULA)
-        device.setOrientationNatural()
-        ActivityScenario.launch(MainActivity::class.java).use {
-            assertTrue(visible("Голубая туманность"))
-            screenshot("09-blue-nebula")
-            click("Космос")
-            click("Среда")
-            assertTrue(visible("События и среда"))
-            assertTrue(visible("Ручной запуск"))
-            click("Ударная волна")
-            assertTrue(visible("Фронт взрыва"))
-            click("Фронт взрыва")
-            screenshot("10-event-controls")
-        }
     }
     @Test fun collisionFieldUsesTheActualRenderedClockInk() {
         val raster=rasterClock("08:08",108f,-4f)

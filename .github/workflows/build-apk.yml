@@ -44,10 +44,10 @@ jobs:
       - name: Verify optimized APK and record source
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/AXIOM-0.27.0-cosmic-observatory.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/AXIOM-0.27.0-cosmic-observatory.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/AXIOM-0.28.0-continuum-beta1.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/AXIOM-0.28.0-continuum-beta1.apk
           cd dist
-          sha256sum AXIOM-0.27.0-cosmic-observatory.apk > SHA256SUMS.txt
+          sha256sum AXIOM-0.28.0-continuum-beta1.apk > SHA256SUMS.txt
           printf 'Source: %s\nCommit: %s\nRun: %s\nSigning: Android test/debug key\n' \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > BUILD-INFO.txt
@@ -118,7 +118,7 @@ jobs:
           emulator-boot-timeout: 300
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -memory 2048 -cores 2
-          script: bash ci/run-ui-smoke.sh dist/AXIOM-0.27.0-cosmic-observatory.apk
+          script: bash ci/run-ui-smoke.sh dist/AXIOM-0.28.0-continuum-beta1.apk
       - name: Upload UI evidence
         if: always()
         uses: actions/upload-artifact@v4

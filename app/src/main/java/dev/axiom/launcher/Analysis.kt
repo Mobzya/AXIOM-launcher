@@ -12,19 +12,18 @@ internal fun LivingWorld.inspect(): List<ObjectInfo> = packets.filter { it.owner
         val cy = group.sumOf { it.y*it.mass }/m
         val vx = group.sumOf { it.vx*it.mass }/m
         val vy = group.sumOf { it.vy*it.mass }/m
-        val angular = group.sumOf { it.mass*((it.x-cx)*(it.vy-vy)-(it.y-cy)*(it.vx-vx)) }
+        val angular = group.sumOf { it.intrinsicSpin+it.mass*((it.x-cx)*(it.vy-vy)-(it.y-cy)*(it.vx-vx)) }
         val r = group.maxOf { hypot(it.x-cx,it.y-cy)+it.radius }
         val mean = group.sumOf { it.mass*it.temperature }/m
         val gas = group.sumOf { if (it.phase>=2) it.mass else .0 }/m
-        val type = when {
+        val type = group.firstOrNull { it.isCompact }?.compact?.title ?: when {
             gas>.6 -> "газовое облако"
             gas<.2 -> "плотный сгусток"
             else -> "смешанный сгусток"
         }
-        val composition = group.groupBy { it.species }.mapValues { (_,items) ->
-            items.sumOf { it.mass-it.water }
-        }.toMutableMap()
-        composition[MatterMaterial.WATER] = (composition[MatterMaterial.WATER] ?: .0)+group.sumOf { it.water }
+        val amounts=DoubleArray(MatterMaterial.entries.size)
+        group.forEach { p -> p.compositionMass().forEachIndexed { i,mass -> amounts[i]+=mass } }
+        val composition=MatterMaterial.entries.associateWith { amounts[it.ordinal] }
         val fractions = composition.entries.filter { it.value>.005*m }.sortedByDescending { it.value }
             .joinToString(" · ") { "${it.key.symbol()} ${(100*it.value/m).roundToInt()}%" }
         ObjectInfo(id,cx.toFloat(),cy.toFloat(),m,vx,vy,r,"AX-$id · $type",

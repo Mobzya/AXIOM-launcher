@@ -40,6 +40,7 @@ internal class AstronomicalUniverse {
     var fluidEnabled=false
     private val fluidDynamics=FluidDynamics()
     private val surfaceContacts = SurfaceContacts()
+    private val freeMatterGravity=FreeMatterGravity()
     private var touchingBodies = emptySet<Pair<Int, Int>>()
     var surfaceReadings: Map<Int, SurfaceReading> = emptyMap()
         private set
@@ -1142,13 +1143,7 @@ internal class AstronomicalUniverse {
             fx[i] += c.recoilX
             fy[i] += c.recoilY
         }
-        // Smooth broad debris field: no cell-constant forces or artificial net drift.
-        if(continuumPhysics && looseMass>0){
-            var rx=0.0;var ry=0.0
-            for(i in grains.indices){val p=grains[i];if(p.owner>=0)continue;val dx=looseX-p.x;val dy=looseY-p.y;val a=smoothFactor(dx,dy,.18,g*looseMass);fx[i]+=a*dx;fy[i]+=a*dy;rx+=p.mass*a*dx;ry+=p.mass*a*dy}
-            rx/=looseMass;ry/=looseMass
-            for(i in grains.indices)if(grains[i].owner<0){fx[i]-=rx;fy[i]-=ry}
-        }
+        if(continuumPhysics && looseMass>0)freeMatterGravity.evaluate(grains,g,fx,fy)
         lastGravityMs = (System.nanoTime() - beginning) / 1e6
     }
 
@@ -1380,7 +1375,9 @@ internal class AstronomicalUniverse {
                                 p.material.gas && q.material.gas -> .54
                                 else -> .19
                             }
-                            val outgoing = max(-e * closing, support)
+                            // Positional packing handles penetration; a velocity bias must
+                            // never create normal kinetic energy from a stationary contact.
+                            val outgoing = if(continuumPhysics) max(-e*closing,support).coerceIn(closing.coerceAtLeast(0.0),abs(closing)) else max(-e * closing, support)
                             val impulse = (outgoing - closing) / (invA + invB)
                             p.vx = (p.vx-impulse*invA*nx).toFloat()
                             p.vy = (p.vy-impulse*invA*ny).toFloat()
@@ -1631,7 +1628,7 @@ internal class AstronomicalUniverse {
             if (own != null) {
                 val dx = p.x-own.x; val dy = p.y-own.y
                 result += if(continuumPhysics)p.mass*smoothPotential(dx,dy,own.soft,g*own.mass) else .5*p.mass*own.stiffness*(dx*dx+dy*dy)
-            }else if(continuumPhysics && looseMass>0){result+=p.mass*smoothPotential(p.x-looseX,p.y-looseY,.18,g*looseMass)}
+            }
             val weight = if (own == null) 1.0 else .5
             for (c in centers) {
                 if (c.id == p.owner) continue
@@ -1639,6 +1636,7 @@ internal class AstronomicalUniverse {
                 result -= weight*g*p.mass*c.mass/sqrt(dx*dx+dy*dy+orbitalSoft2)
             }
         }
+        if(continuumPhysics && looseMass>0)result+=freeMatterGravity.evaluate(grains,g)
         return result
     }
 

@@ -1673,12 +1673,16 @@ internal class AstronomicalUniverse {
     fun updateFormation(bodies: List<CelestialBody>, maxBodies: Int, nextId: () -> Int): List<CelestialBody> {
         if (!formationCheckDue || grains.isEmpty()) return bodies
         buildCenters()
-        val excluded = bodies.filter { it.nature == CelestialNature.BLACK_HOLE }.mapTo(HashSet()) { it.id }
+        val excluded = bodies.filter { it.nature != CelestialNature.ORDINARY }.mapTo(HashSet()) { it.id }
+        // A labelled orphan is not a condensed astronomical body. Retain its
+        // actual mass and trajectory, but remove the false body classification.
+        val orphans=bodies.filter {it.nature==CelestialNature.ORDINARY && (centersById[it.id]?.count ?: 0)<3}.mapTo(HashSet()){it.id}
+        if(orphans.isNotEmpty()){for(p in grains)if(p.owner in orphans)p.owner=-1;buildCenters()}
         val mergeable = bodies.filter { it.nature == CelestialNature.ORDINARY &&
             it.stellarClass == StellarClass.PLANET }.mapTo(HashSet()) { it.id }
         val captures = HashMap<Int, Center>()
         val bridges = HashMap<Pair<Int, Int>, Int>()
-        surfaceContacts.scan(grains, tick) { i, j ->
+        surfaceContacts.scan(grains, tick, excluded) { i, j ->
             val p = grains[i]
             val q = grains[j]
             if (p.owner in mergeable && q.owner in mergeable) {
@@ -1724,7 +1728,9 @@ internal class AstronomicalUniverse {
             val potential=mu/sqrt(r2+orbitalSoft2)
             val angular=dx*vy-dy*vx
             val circular2=potential*r2*r2/(r2+orbitalSoft2)
-            if(.5*(vx*vx+vy*vy)<potential && angular*angular>.65*circular2){
+            val energy=.5*(vx*vx+vy*vy)-potential
+            val outward=dx*vx+dy*vy>0
+            if((energy<0 && angular*angular>.65*circular2) || (energy>=0 && outward)){
                 p.owner=-1;released=true
             }
         }
@@ -1759,7 +1765,7 @@ internal class AstronomicalUniverse {
             merged.add(loser)
         }
         touchingBodies = boundContacts
-        val retained = if (merged.isEmpty()) bodies else bodies.filterNot { it.id in merged }
+        val retained = bodies.filterNot { it.id in merged || it.id in orphans }
         if (retained.size >= maxBodies) return retained
 
         val groups = HashMap<Int, FormationGroup>()

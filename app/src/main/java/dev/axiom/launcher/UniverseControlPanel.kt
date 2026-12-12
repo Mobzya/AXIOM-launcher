@@ -653,7 +653,9 @@ private fun PersistentWorldPage(world:CosmicWorld) {
         title={Text("Новая вселенная")},text={Text("Текущий мир сохранится в архиве. Новый мир будет создан из нового начального распределения материи.")},
         confirmButton={TextButton(onClick={confirm=false;busy=true;scope.launch{try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){world.reset()}}finally{busy=false}}}){Text("Создать")}},
         dismissButton={TextButton(onClick={confirm=false}){Text("Отмена")}})
+    if(!busy)Action("Ответвить историю") {busy=true;scope.launch{try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){world.branchWorld()}}finally{busy=false}}}
     Text(world.saveMessage,color=AX_GRAY,fontSize=12.sp)
+    if(world.eventHistory.isNotEmpty()) NoteCard("Хроника мира") {world.eventHistory.asReversed().forEach{Text(it,color=AX_GRAY,fontSize=12.sp)}}
     Text("Архив миров",color=AX_WHITE,fontSize=15.sp)
     if(world.archiveIds.isEmpty())Text("Пока пусто",color=AX_GRAY,fontSize=12.sp)
     if(!busy)for(id in world.archiveIds)Action("Восстановить · "+id.take(12)) {busy=true;scope.launch{try{kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){world.restoreArchive(id)}}finally{busy=false}}}

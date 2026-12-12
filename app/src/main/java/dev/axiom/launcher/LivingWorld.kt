@@ -28,7 +28,9 @@ internal class SimulationClock {
 internal data class Packet(
     val id: Int, var x: Double, var y: Double, var vx: Double, var vy: Double,
     val mass: Double, var heat: Double, val species: MatterMaterial,
-    var water: Double = 0.0, var owner: Int = 0, var streak: Int = 0
+    var water: Double = 0.0, var owner: Int = 0, var streak: Int = 0,
+    var fused:Double=0.0,val compact:CelestialNature?=null,val intrinsicSpin:Double=0.0,
+    var binding:Double=0.0,val mixture:DoubleArray?=null
 ) {
     var ax = 0.0
     var ay = 0.0
@@ -57,6 +59,8 @@ internal class LivingWorld(
     var work = 0.0
     var initialEnergy = 0.0
     var nextBody = 1
+    var nextPacket=(packets.maxOfOrNull { it.id } ?: 0)+1
+    val compactStreak=HashMap<Int,Int>()
     var live = false
     var saved = 0L
     var name = "AX-" + id.take(6)

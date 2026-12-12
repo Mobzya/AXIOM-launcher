@@ -34,6 +34,9 @@ internal class AstronomicalUniverse {
     var mode: MatterMode = MatterMode.BALANCED
         private set
 
+    var continuumPhysics=false
+    private val debrisGravity=DebrisGravity()
+    private var currentGravity=1f
     private val gConstant = OrbitMechanics.G
     private val orbitalSoft2 = OrbitMechanics.SOFTENING * OrbitMechanics.SOFTENING
     private val contactSize = .0072
@@ -200,13 +203,14 @@ internal class AstronomicalUniverse {
     /** Open boundary: remove only grains whose whole disc has crossed the fixed viewport. */
     fun escape(bounds:SpaceBounds):Pair<Double,Double> {
         var mass=0.0;var heat=0.0
-        val iter=grains.iterator()
-        while(iter.hasNext()) {
-            val p=iter.next();val radius=p.collisionRadius.toFloat()
+        var write=0
+        for(read in grains.indices) {
+            val p=grains[read];val radius=p.collisionRadius.toFloat()
             if(p.x+radius<bounds.left || p.x-radius>bounds.right || p.y+radius<bounds.top || p.y-radius>bounds.bottom) {
-                mass+=p.mass;heat+=p.heat;iter.remove()
-            }
+                mass+=p.mass;heat+=p.heat
+            } else {if(write!=read)grains[write]=p;write++}
         }
+        if(write<grains.size)grains.subList(write,grains.size).clear()
         if(mass>0)buildCenters()
         return mass to heat
     }
@@ -475,6 +479,13 @@ internal class AstronomicalUniverse {
 
     internal fun reactPair(a: SandGrain, b: SandGrain): Boolean {
         val t = .5 * (a.heat/a.mass + b.heat/b.mass) / .000001
+        if(continuumPhysics) {
+            // Only a whole-packet reaction with the correct elemental ratio
+            // is representable without a species mixture. Do not fake chemistry.
+            val hydrogen=if(a.material==MatterMaterial.HYDROGEN)a else if(b.material==MatterMaterial.HYDROGEN)b else return false
+            val oxygen=if(a.material==MatterMaterial.OXYGEN)a else if(b.material==MatterMaterial.OXYGEN)b else return false
+            if(kotlin.math.abs(oxygen.mass/hydrogen.mass-8f)>.0001f)return false
+        }
         val ma = a.material; val mb = b.material
         fun pair(x: MatterMaterial, y: MatterMaterial) =
             (ma == x && mb == y) || (ma == y && mb == x)
@@ -960,6 +971,7 @@ internal class AstronomicalUniverse {
             fx[i] += c.recoilX
             fy[i] += c.recoilY
         }
+        if(continuumPhysics)debrisGravity.evaluate(grains,g,fx,fy)
         lastGravityMs = (System.nanoTime() - beginning) / 1e6
     }
 
@@ -1090,6 +1102,7 @@ internal class AstronomicalUniverse {
                         if (!close && fraction == 1.0) continue
                         contactVisits++
                         val loose = p.owner < 0 && q.owner < 0
+                        if(continuumPhysics && close && r2<.006*.006)gasPressure(p,q,h)
                         if (r2 >= radius2 && fraction == 1.0 && !loose) continue
                         val r = sqrt(max(r2.toDouble(), 1e-16))
                         if (loose && fraction == 1.0 && r > 1e-7 && r < .006 &&
@@ -1214,6 +1227,7 @@ internal class AstronomicalUniverse {
         clock:ClockObstacle?=null,clockOnly:Boolean=false) {
         if (grains.isEmpty() || !dt.isFinite() || dt <= 0f || !gravity.isFinite()) return
         ensureCapacity()
+        currentGravity=gravity
         lastImpact = null
         impactEnergy = 0.0
         activeEpisode = episode
@@ -1339,6 +1353,7 @@ internal class AstronomicalUniverse {
                 result -= weight*g*p.mass*c.mass/sqrt(dx*dx+dy*dy+orbitalSoft2)
             }
         }
+        if(continuumPhysics)result+=debrisGravity.evaluate(grains,g)
         return result
     }
 
@@ -1368,7 +1383,8 @@ internal class AstronomicalUniverse {
                 val reach = c.r * 1.8
                 if (d2 >= reach*reach || d2 >= best) continue
                 val vx = p.vx-c.vx; val vy = p.vy-c.vy
-                if (vx*vx+vy*vy < .052*.052) {
+                val bound = .5*(vx*vx+vy*vy)<gConstant*currentGravity*c.mass/sqrt(d2+orbitalSoft2)
+                if (vx*vx+vy*vy < .052*.052 && (!continuumPhysics || bound)) {
                     candidate = c.id; best = d2
                 }
             }
@@ -1416,6 +1432,13 @@ internal class AstronomicalUniverse {
             if (neighbor.size < 16) continue
             val total = neighbor.sumOf { it.mass.toDouble() }
             if (total < .05) continue
+            if(continuumPhysics) {
+                val vx=neighbor.sumOf {it.mass.toDouble()*it.vx}/total
+                val vy=neighbor.sumOf {it.mass.toDouble()*it.vy}/total
+                val kinetic=neighbor.sumOf {.5*it.mass*((it.vx-vx)*(it.vx-vx)+(it.vy-vy)*(it.vy-vy))}
+                val binding=gConstant*currentGravity*total*total/(2*.012)
+                if(kinetic>=binding)continue
+            }
             val id = nextId()
             for (p in neighbor) p.owner = id
             val mx = neighbor.sumOf { it.x*it.mass.toDouble() }/total

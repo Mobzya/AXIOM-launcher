@@ -123,6 +123,7 @@ internal class AstronomicalUniverse {
     private val centersById = HashMap<Int, Center>()
 
     fun updateMode(value: MatterMode) { mode = value }
+    fun configureGravity(value:Float){if(value.isFinite())currentGravity=value.coerceIn(.25f,2.2f)}
 
     data class Snapshot(
         val values: FloatArray,
@@ -1175,7 +1176,7 @@ internal class AstronomicalUniverse {
                             val invA = 1.0/p.mass
                             val invB = 1.0/q.mass
                             val mu = 1.0/(invA+invB)
-                            val dp = .035 * accretionBoost *
+                            val dp = (if(continuumPhysics)0.0 else .035) * accretionBoost *
                                 mu * h * (1.0-r/.006)
                             p.vx = (p.vx+dp*invA*nx).toFloat()
                             p.vy = (p.vy+dp*invA*ny).toFloat()

@@ -31,7 +31,8 @@ internal data class SandGrain(
     val mass: Float,
     var heat: Double,
     var material: MatterMaterial,
-    var owner: Int = -1
+    var owner: Int = -1,
+    var mixture: DoubleArray? = null
 ) {
     // Physical mass is immutable, so both radii are immutable as well.
     // Recomputing sqrt(mass) for EVERY neighboring pair was a major cost

@@ -464,6 +464,7 @@ internal class CosmicWorld(
         return true
     }
     private fun resetSystems() {
+        lastShockAt=-10f;shockPairs.clear()
         surfaceReadings = emptyMap()
         ecosystem.clear();civilization=CivilizationReading();shipFrames=ShipRenderPair();lifeTimer=0f
         quantum.restore(QuantumExperiment().snapshot());quantumReading=quantum.reading
@@ -1488,7 +1489,7 @@ internal class CosmicWorld(
         }
     }
 
-    private fun causalEvolution() {
+    internal fun causalEvolution() {
         if(elapsed<nextCausalCheck)return
         val dt=(elapsed-nextCausalCheck+1f).coerceIn(.1f,2f);nextCausalCheck=elapsed+1f
         val latest=sand.summarizeBodies(bodies)
@@ -1502,7 +1503,7 @@ internal class CosmicWorld(
             val hydrogen=group.sumOf{it.mass*MixtureChemistry.hydrogenFraction(it)}
             // Hot steam/oxidized material is not a fusion-powered star.
             // Require a resolved, hydrogen-rich body before starting a fuel reservoir.
-            val established=stellarFuel[body.id]?.let{it>0}==true
+            val established=stellarFuel[body.id]?.let{it>0}==true || body.stellarClass==StellarClass.STAR
             val stellar=group.size>=16 && body.mass>=2f && gas>.55 && body.temperature>(if(established)2000 else 3000) && hydrogen/body.mass>(if(established).10 else .35)
             val type=when {stellar -> StellarClass.STAR;gas>.60 -> StellarClass.CLOUD;else->StellarClass.PLANET}
             if(type==StellarClass.STAR) {

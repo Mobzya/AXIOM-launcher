@@ -2,47 +2,91 @@ package dev.axiom.launcher
 
 import kotlin.math.*
 
-/** Partial-packet stoichiometry for explicitly known H2, O2 and H2O.
- * Other minerals remain opaque material types; never infer their formula.
- * Concentrations are mass fractions, not extra gravitational matter. */
+/** Composition mass fractions. Known molecules have explicit stoichiometry;
+ * remaining material IDs retain their identity as opaque mixtures. */
 internal object MixtureChemistry {
-    const val H=0
-    const val O=1
-    const val WATER=2
-    fun pure(p:SandGrain):DoubleArray? = when(p.material) {
-        MatterMaterial.HYDROGEN,MatterMaterial.PLASMA -> doubleArrayOf(1.0,0.0,0.0)
-        MatterMaterial.OXYGEN -> doubleArrayOf(0.0,1.0,0.0)
-        MatterMaterial.WATER,MatterMaterial.ICE,MatterMaterial.STEAM -> doubleArrayOf(0.0,0.0,1.0)
-        else -> null
+    const val H=0; const val O=1; const val WATER=2
+    const val CO2=3; const val N2=4; const val FE_OXIDE=5; const val NI_OXIDE=6; const val SO2=7
+    private const val RAW=8
+    val size=RAW+MatterMaterial.entries.size
+    private fun slot(m:MatterMaterial)=when(m){
+        MatterMaterial.HYDROGEN->H;MatterMaterial.OXYGEN->O;MatterMaterial.WATER->WATER
+        else->RAW+m.ordinal
     }
+    fun pure(p:SandGrain)=DoubleArray(size).also{it[slot(p.material)]=1.0}
     fun fractions(p:SandGrain)=p.mixture ?: pure(p)
-    fun chemical(p:SandGrain):Double? {
-        val c=p.mixture ?: return null
-        return p.mass*(c[H]*.000080+c[O]*.000160+c[WATER]*.000030)
+    fun waterFraction(p:SandGrain):Double {
+        val c=p.mixture ?: return if(p.material in listOf(MatterMaterial.WATER,MatterMaterial.ICE,MatterMaterial.STEAM))1.0 else 0.0
+        return c[WATER]+c[slot(MatterMaterial.ICE)]+c[slot(MatterMaterial.STEAM)]
     }
+    fun metalFraction(p:SandGrain):Double {
+        val c=p.mixture ?: return if(p.material==MatterMaterial.IRON || p.material==MatterMaterial.NICKEL)1.0 else 0.0
+        return c[slot(MatterMaterial.IRON)]+c[slot(MatterMaterial.NICKEL)]
+    }
+    fun hydrogenFraction(p:SandGrain):Double = p.mixture?.let{it[H]+it[slot(MatterMaterial.PLASMA)]}
+        ?: if(p.material==MatterMaterial.HYDROGEN || p.material==MatterMaterial.PLASMA)1.0 else 0.0
+    private fun label(i:Int):MatterMaterial=when(i){
+        H->MatterMaterial.HYDROGEN;O->MatterMaterial.OXYGEN;WATER,CO2->MatterMaterial.STEAM
+        N2->MatterMaterial.AMMONIA;FE_OXIDE,NI_OXIDE->MatterMaterial.OXIDE;SO2->MatterMaterial.STEAM
+        else->MatterMaterial.entries[i-RAW]
+    }
+    fun name(i:Int):String=when(i){H->"H₂";O->"O₂";WATER->"H₂O";CO2->"CO₂";N2->"N₂";FE_OXIDE->"Fe₂O₃";NI_OXIDE->"NiO";SO2->"SO₂";else->MatterMaterial.entries[i-RAW].name}
+    private fun potential(i:Int,p:(MatterMaterial)->Double):Double=when(i){
+        H->p(MatterMaterial.HYDROGEN);O->p(MatterMaterial.OXYGEN);WATER->p(MatterMaterial.WATER)
+        CO2->.000025;N2->.000190;FE_OXIDE->.000070;NI_OXIDE->.000070;SO2->.000040
+        else->p(MatterMaterial.entries[i-RAW])
+    }
+    fun chemical(p:SandGrain,energy:(MatterMaterial)->Double):Double? {
+        val c=p.mixture ?: return null
+        return p.mass*c.indices.sumOf{c[it]*potential(it,energy)}
+    }
+    fun combine(group:List<SandGrain>):DoubleArray {
+        val result=DoubleArray(size);var mass=0.0
+        for(p in group){val m=p.mass.toDouble();mass+=m;val c=fractions(p);for(i in c.indices)result[i]+=m*c[i]}
+        if(mass>0)for(i in result.indices)result[i]/=mass
+        return result
+    }
+    private data class Reaction(val a:Int,val b:Int,val ra:Double,val rb:Double,val out:Int,val amount:Double,
+        val second:Int=-1,val secondAmount:Double=0.0,val threshold:Double)
+    private val reactions=listOf(
+        Reaction(H,O,1.0,8.0,WATER,9.0,threshold=700.0),
+        Reaction(slot(MatterMaterial.METHANE),O,16.0,64.0,CO2,44.0,WATER,36.0,850.0),
+        Reaction(slot(MatterMaterial.CARBON),O,12.0,32.0,CO2,44.0,threshold=1050.0),
+        Reaction(slot(MatterMaterial.IRON),O,224.0,96.0,FE_OXIDE,320.0,threshold=470.0),
+        Reaction(slot(MatterMaterial.NICKEL),O,59.0,16.0,NI_OXIDE,75.0,threshold=650.0),
+        Reaction(slot(MatterMaterial.SULFUR),O,32.0,32.0,SO2,64.0,threshold=850.0)
+    )
     fun react(a:SandGrain,b:SandGrain,potential:(MatterMaterial)->Double):Boolean {
-        val ca=fractions(a) ?: return false
-        val cb=fractions(b) ?: return false
+        // Compact cores use composition for accounting, not molecular chemistry.
+        if((a.material==MatterMaterial.CARBON && a.mixture!=null) || (b.material==MatterMaterial.CARBON && b.mixture!=null))return false
         val t=.5*(a.heat/a.mass+b.heat/b.mass)/.000001
-        if(t<700)return false
-        val hydrogen=a.mass*ca[H]+b.mass*cb[H]
-        val oxygen=a.mass*ca[O]+b.mass*cb[O]
-        val water=a.mass*ca[WATER]+b.mass*cb[WATER]
-        val burned=min(hydrogen,oxygen/8)*.16
-        if(burned<1e-12)return false
+        if(t<470)return false
+        val ca=fractions(a);val cb=fractions(b)
         val total=a.mass.toDouble()+b.mass
-        val c=doubleArrayOf((hydrogen-burned)/total,(oxygen-8*burned)/total,(water+9*burned)/total)
-        val before=(chemical(a) ?: a.mass*potential(a.material))+(chemical(b) ?: b.mass*potential(b.material))
-        val after=total*(c[H]*.000080+c[O]*.000160+c[WATER]*.000030)
+        val m=DoubleArray(size){a.mass*ca[it]+b.mass*cb[it]}
+        var changed=false
+        for(r in reactions){
+            if(t<r.threshold)continue
+            val extent=min(m[r.a]/r.ra,m[r.b]/r.rb)*.16
+            if(extent<1e-12)continue
+            m[r.a]-=extent*r.ra;m[r.b]-=extent*r.rb;m[r.out]+=extent*r.amount
+            if(r.second>=0)m[r.second]+=extent*r.secondAmount
+            changed=true
+        }
+        // Ammonia decomposition: 34 NH3 mass -> 28 N2 + 6 H2.
+        val ammonia=slot(MatterMaterial.AMMONIA)
+        if(t>2000 && m[ammonia]>1e-10){val amount=m[ammonia]*.10;m[ammonia]-=amount;m[N2]+=amount*28/34;m[H]+=amount*6/34;changed=true}
+        if(!changed)return false
+        val c=DoubleArray(size){m[it]/total}
+        val before=(chemical(a,potential) ?: a.mass*potential(a.material))+(chemical(b,potential) ?: b.mass*potential(b.material))
+        val after=total*c.indices.sumOf{c[it]*this.potential(it,potential)}
         val released=before-after
-        if(released<0 && a.heat+b.heat< -released)return false
-        // Mix only supported species. Canonical phases are display labels.
         val oldHeat=a.heat+b.heat
-        for(p in listOf(a,b)) {
+        if(released< -oldHeat)return false
+        for(p in listOf(a,b)){
             p.mixture=c.copyOf()
             p.heat=(p.heat+released*(if(released>=0)p.mass/total else p.heat/oldHeat.coerceAtLeast(1e-20))).coerceAtLeast(0.0)
-            val dominant=c.indices.maxByOrNull{c[it]} ?: H
-            p.material=when(dominant){H->MatterMaterial.HYDROGEN;O->MatterMaterial.OXYGEN;else->MatterMaterial.STEAM}
+            p.material=label(c.indices.maxByOrNull{c[it]} ?: H)
         }
         return true
     }

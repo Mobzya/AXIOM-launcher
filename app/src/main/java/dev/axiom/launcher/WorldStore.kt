@@ -15,7 +15,7 @@ internal object Checkpoint {
     const val LIMIT = 1024*1024
     fun encode(w: LivingWorld): ByteArray {
         val data = binary {
-            writeInt(1) // schema
+            writeInt(2) // schema
             writeInt(1) // engine
             writeInt(1) // genesis
             writeUTF(w.id)
@@ -47,6 +47,7 @@ internal object Checkpoint {
                 writeInt(p.owner)
                 writeInt(p.streak)
             }
+            LifeCheckpoint.write(this,w)
         }
         return binary { writeLong(checksum(data)); write(data) }
     }
@@ -55,7 +56,8 @@ internal object Checkpoint {
         require(bytes.size in 20..LIMIT)
         return DataInputStream(bytes.inputStream()).run {
             require(readLong() == checksum(bytes.copyOfRange(8,bytes.size))) { "Ошибка CRC" }
-            if (readInt()!=1 || readInt()!=1 || readInt()!=1) throw UnknownFormat()
+            val schema=readInt()
+            if (schema !in 1..2 || readInt()!=1 || readInt()!=1) throw UnknownFormat()
             val id = readUTF().also { require(UUID.fromString(it).toString()==it) }
             val w = LivingWorld(readLong(),ArrayList(),if (copy) UUID.randomUUID().toString() else id,readLong())
             w.saved = readLong()
@@ -79,6 +81,7 @@ internal object Checkpoint {
                 require(p.water in 0.0..p.mass && p.owner in 0 until w.nextBody && p.streak in -5..5)
                 w.packets.add(p)
             }
+            if (schema==2) LifeCheckpoint.read(this,w)
             require(available()==0)
             w
         }

@@ -36,9 +36,13 @@ internal class AstronomicalUniverse {
 
     var continuumPhysics=false
     var advancedMatter=false
+    // Experimental pressure is not stacked on the stable contact solver by default.
+    var fluidEnabled=false
     private val fluidDynamics=FluidDynamics()
-    private val debrisGravity=DebrisGravity()
-    private val boundGravity=BoundGravity()
+    private var looseMass=0.0;private var looseX=0.0;private var looseY=0.0
+    private fun smoothSoft(mass:Double,radius:Double,stiffness:Double,g:Double)=max(max(.008,radius*.85),Math.cbrt(g*mass/stiffness.coerceAtLeast(.3)))
+    private fun smoothFactor(dx:Double,dy:Double,soft:Double,gMass:Double):Double {val r2=dx*dx+dy*dy+soft*soft;return gMass/(r2*sqrt(r2))}
+    private fun smoothPotential(dx:Double,dy:Double,soft:Double,gMass:Double)= -gMass/sqrt(dx*dx+dy*dy+soft*soft)
     private var currentGravity=1f
     private val gConstant = OrbitMechanics.G
     private val orbitalSoft2 = OrbitMechanics.SOFTENING * OrbitMechanics.SOFTENING
@@ -98,11 +102,10 @@ internal class AstronomicalUniverse {
     val clumpCheckDue: Boolean get() = tick > 0 && tick % 100 == 0
 
     private class Center(val id: Int) {
-        var indices=IntArray(32)
         var count=0
         var spread=0.0
         val composition=DoubleArray(MatterMaterial.entries.size)
-        fun add(index:Int){if(count==indices.size)indices=indices.copyOf(count*2);indices[count++]=index}
+        var soft=.012
         var mass = 0.0
         var x = 0.0
         var y = 0.0
@@ -399,7 +402,8 @@ internal class AstronomicalUniverse {
         var cx=0.0;var cy=0.0
         for(i in start until grains.size){cx+=grains[i].x;cy+=grains[i].y}
         cx/=n;cy/=n
-        val omega=if(continuumPhysics) sqrt(gConstant*currentGravity*body.mass/(radius*radius*radius+.004*.004*.004))*.78 else sqrt(internalStiffness/n)
+        val soft=smoothSoft(body.mass.toDouble(),radius,internalStiffness/n,gConstant*currentGravity)
+        val omega=if(continuumPhysics) sqrt(smoothFactor(radius*.72,0.0,soft,gConstant*currentGravity*body.mass))*.90 else sqrt(internalStiffness/n)
         for(i in start until grains.size) {
             val p=grains[i];val dx=p.x-cx;val dy=p.y-cy
             p.x=(body.x+dx).toFloat();p.y=(body.y+dy).toFloat()
@@ -435,6 +439,7 @@ internal class AstronomicalUniverse {
     /** Recalculate each gravitational source from REAL particle masses. */
     private fun buildCenters() {
         centers.clear()
+        looseMass=0.0;looseX=0.0;looseY=0.0
         for (c in centersById.values) {
             c.count=0;c.spread=0.0;c.composition.fill(0.0)
             c.mass = 0.0; c.x = 0.0; c.y = 0.0; c.vx = 0.0; c.vy = 0.0
@@ -447,6 +452,7 @@ internal class AstronomicalUniverse {
             val p = grains[i]
             if (p.owner < 0) {
                 grainCenters[i] = null
+                if(continuumPhysics){looseMass+=p.mass;looseX+=p.mass.toDouble()*p.x;looseY+=p.mass.toDouble()*p.y}
                 continue
             }
             val c = centersById.getOrPut(p.owner) {
@@ -455,7 +461,7 @@ internal class AstronomicalUniverse {
             grainCenters[i] = c
             val m = p.mass.toDouble()
             if (c.mass == 0.0) centers.add(c)
-            if(continuumPhysics){c.add(i);c.composition[p.material.ordinal]+=m;c.spread+=m*(p.x.toDouble()*p.x+p.y.toDouble()*p.y)}
+            if(continuumPhysics){c.count++;c.composition[p.material.ordinal]+=m;c.spread+=m*(p.x.toDouble()*p.x+p.y.toDouble()*p.y)}
             c.stiffness += m * materialStiffness[p.material.ordinal]
             c.damping += m * materialDamping[p.material.ordinal]
             c.mass += m
@@ -475,7 +481,9 @@ internal class AstronomicalUniverse {
             c.r = if(continuumPhysics)sqrt((c.spread/c.mass-c.x*c.x-c.y*c.y).coerceAtLeast(0.0))*1.55+.003 else centralRadius[c.id] ?: .014
             c.stiffness /= c.mass
             c.damping /= c.mass
+            c.soft=smoothSoft(c.mass,centralRadius.getOrPut(c.id){c.r.coerceIn(.005,.15)},c.stiffness,gConstant*currentGravity)
         }
+        if(looseMass>0){looseX/=looseMass;looseY/=looseMass}
     }
 
     private fun cell(value: Float): Int =
@@ -898,7 +906,7 @@ internal class AstronomicalUniverse {
             b+=p.mass*((p.vx-vx)*ux[i]+(p.vy-vy)*uy[i])
         }
         if(continuumPhysics) {
-            buildCenters();centersById[owner]?.let{c->binding=(-boundGravity.evaluate(grains,c.indices,c.count,gConstant*currentGravity,c.x,c.y,c.r)).coerceAtLeast(0.0)}
+            buildCenters();centersById[owner]?.let{c->binding=selected.sumOf{p->-p.mass*smoothPotential(p.x-c.x,p.y-c.y,c.soft,gConstant*currentGravity*c.mass)}}
         }
         if(a<1e-15)return false
         val scale=(-b+sqrt(b*b+4*a*energy))/(2*a)
@@ -1012,9 +1020,11 @@ internal class AstronomicalUniverse {
             val mass = p.mass.toDouble()
             var ax = 0.0
             var ay = 0.0
-            if (own != null && !continuumPhysics) {
-                ax = -own.stiffness * (x - own.x)
-                ay = -own.stiffness * (y - own.y)
+            if (own != null) {
+                val dx=own.x-x;val dy=own.y-y
+                val factor=if(continuumPhysics)smoothFactor(dx,dy,own.soft,g*own.mass) else own.stiffness
+                ax=factor*dx;ay=factor*dy
+                if(continuumPhysics){own.recoilX-=ax*mass/own.mass;own.recoilY-=ay*mass/own.mass}
                 visits--
             }
             val fieldScale = if (own == null) g else g * .5
@@ -1041,9 +1051,12 @@ internal class AstronomicalUniverse {
             fx[i] += c.recoilX
             fy[i] += c.recoilY
         }
-        if(continuumPhysics){
-            for(c in centers)boundGravity.evaluate(grains,c.indices,c.count,g,c.x,c.y,c.r,fx,fy)
-            debrisGravity.evaluate(grains,g,fx,fy)
+        // Smooth broad debris field: no cell-constant forces or artificial net drift.
+        if(continuumPhysics && looseMass>0){
+            var rx=0.0;var ry=0.0
+            for(i in grains.indices){val p=grains[i];if(p.owner>=0)continue;val dx=looseX-p.x;val dy=looseY-p.y;val a=smoothFactor(dx,dy,.18,g*looseMass);fx[i]+=a*dx;fy[i]+=a*dy;rx+=p.mass*a*dx;ry+=p.mass*a*dy}
+            rx/=looseMass;ry/=looseMass
+            for(i in grains.indices)if(grains[i].owner<0){fx[i]-=rx;fy[i]-=ry}
         }
         lastGravityMs = (System.nanoTime() - beginning) / 1e6
     }
@@ -1175,7 +1188,7 @@ internal class AstronomicalUniverse {
                         if (!close && fraction == 1.0) continue
                         contactVisits++
                         val loose = p.owner < 0 && q.owner < 0
-                        if(continuumPhysics && !advancedMatter && close && r2<.006*.006)gasPressure(p,q,h)
+                        if(continuumPhysics && !fluidEnabled && close && r2<.006*.006 && (tick+i+other)%4==0)gasPressure(p,q,h*.25)
                         if (r2 >= radius2 && fraction == 1.0 && !loose) continue
                         val r = sqrt(max(r2.toDouble(), 1e-16))
                         if (loose && fraction == 1.0 && r > 1e-7 && r < .006 &&
@@ -1184,7 +1197,7 @@ internal class AstronomicalUniverse {
                             val invA = 1.0/p.mass
                             val invB = 1.0/q.mass
                             val mu = 1.0/(invA+invB)
-                            val dp = (if(continuumPhysics)0.0 else .035) * accretionBoost *
+                            val dp = (if(continuumPhysics).012 else .035) * accretionBoost *
                                 mu * h * (1.0-r/.006)
                             p.vx = (p.vx+dp*invA*nx).toFloat()
                             p.vy = (p.vy+dp*invA*ny).toFloat()
@@ -1310,7 +1323,7 @@ internal class AstronomicalUniverse {
         val h = min(dt, .034f).toDouble() /
             (if (grains.size < 1000) 2 else 1)
         val substeps = if (grains.size < 1000) 2 else 1
-        if(advancedMatter)fluidDynamics.step(grains,min(dt,.034f).toDouble())
+        if(fluidEnabled && tick%4==0)fluidDynamics.step(grains,min(dt,.034f).toDouble())
         var gm = .0; var cm = .0
         for (part in 0 until substeps) {
             // The second substep starts from the centres already rebuilt
@@ -1416,20 +1429,16 @@ internal class AstronomicalUniverse {
         val g = gConstant * gravity
         for (p in grains) {
             val own = centersById[p.owner]?.takeIf { it.mass > 0.0 }
-            if (own != null && !continuumPhysics) {
+            if (own != null) {
                 val dx = p.x-own.x; val dy = p.y-own.y
-                result += .5*p.mass*own.stiffness*(dx*dx+dy*dy)
-            }
+                result += if(continuumPhysics)p.mass*smoothPotential(dx,dy,own.soft,g*own.mass) else .5*p.mass*own.stiffness*(dx*dx+dy*dy)
+            }else if(continuumPhysics && looseMass>0){result+=p.mass*smoothPotential(p.x-looseX,p.y-looseY,.18,g*looseMass)}
             val weight = if (own == null) 1.0 else .5
             for (c in centers) {
                 if (c.id == p.owner) continue
                 val dx = p.x-c.x; val dy = p.y-c.y
                 result -= weight*g*p.mass*c.mass/sqrt(dx*dx+dy*dy+orbitalSoft2)
             }
-        }
-        if(continuumPhysics){
-            for(c in centers)result+=boundGravity.evaluate(grains,c.indices,c.count,g,c.x,c.y,c.r)
-            result+=debrisGravity.evaluate(grains,g)
         }
         return result
     }

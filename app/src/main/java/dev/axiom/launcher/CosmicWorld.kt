@@ -277,7 +277,8 @@ internal class CosmicWorld(
         val life:CivilizationSimulation.Snapshot,val quantum:QuantumExperiment.Snapshot,
         val radiation:Map<Int,Float>,val doseSerial:Int,val exposed:Set<Int>,
         val waves:Int,val waveAt:Float,val mergers:List<CompactMerger>,val mergerCount:Int,
-        val flashes: List<ContactFlash>, val lastFlash: Float)
+        val flashes: List<ContactFlash>, val lastFlash: Float,
+        val escapedMass:Double,val escapedHeat:Double,val fuel:Map<Int,Double>,val causal:Float)
     private val replayMeta = ArrayDeque<ReplayMeta>(32)
 
     @Synchronized
@@ -504,7 +505,7 @@ internal class CosmicWorld(
                 if(learningEnabled && learning.samples>=24)learning.gravity.toFloat().coerceIn(.25f,2.2f) else 1f,
                 radiationDose,civilizationConfig,learningEnabled,
                 if(wallsEnabled || continuous)viewport.screenBounds() else SpaceBounds(-2f,-2f,3f,3f),
-                if(wallsEnabled && clockWallsEnabled)clockObstacle else null,bounce=wallsEnabled)
+                if((wallsEnabled || continuous) && clockWallsEnabled)clockObstacle else null,bounce=wallsEnabled)
             for(bomb in detonations)sand.disruptBody(bomb.bodyId,bomb.energy)
             if(detonations.isNotEmpty())bodies=sand.summarizeBodies(bodies)
             civilization=ecosystem.reading
@@ -1319,6 +1320,7 @@ internal class CosmicWorld(
         meteorWaves=meta.waves;nextMeteorWave=meta.waveAt
         compactMergers=meta.mergers;compactMergerCount=meta.mergerCount
         collisionFlashes = meta.flashes; lastFlashAt = meta.lastFlash
+        escapedMass=meta.escapedMass;escapedHeat=meta.escapedHeat;stellarFuel.clear();stellarFuel.putAll(meta.fuel);nextCausalCheck=meta.causal
         shipFrames=ShipRenderPair(civilization.ships,civilization.ships,System.nanoTime())
         while (replayBuffer.size > index+1) {
             replayBuffer.removeLast(); particleReplay.removeLast(); replayMeta.removeLast()
@@ -1531,7 +1533,7 @@ internal class CosmicWorld(
         }
         val prior = bodies
         sand.step(h,gravity,episode,wallsEnabled,viewport.screenBounds(),
-            if(clockWallsEnabled)clockObstacle else null)
+            if(clockWallsEnabled)clockObstacle else null,clockOnly=continuous)
         if(continuous && viewportReady) {
             val lost=sand.escape(viewport.screenBounds(0f))
             if(lost.first>0){escapedMass+=lost.first;escapedHeat+=lost.second;bodies=sand.summarizeBodies(bodies)}
@@ -1566,7 +1568,7 @@ internal class CosmicWorld(
             particleReplay.addLast(sand.snapshot())
             replayMeta.addLast(ReplayMeta(elapsed,episode,idSequence,eventAt,spawnAt,ecosystem.snapshot(),quantum.snapshot(),
                 radiationDose.toMap(),doseSerial,exposedBodies.toSet(),meteorWaves,nextMeteorWave,compactMergers,compactMergerCount,
-                collisionFlashes,lastFlashAt))
+                collisionFlashes,lastFlashAt,escapedMass,escapedHeat,stellarFuel.toMap(),nextCausalCheck))
             if (replayBuffer.size > historyCapacity) {
                 replayBuffer.removeFirst(); replayMeta.removeFirst()
             }

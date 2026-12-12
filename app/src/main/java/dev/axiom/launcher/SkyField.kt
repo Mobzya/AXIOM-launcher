@@ -24,15 +24,16 @@ internal class SkyField {
         mix(16) or mix(8) or mix(0)
     }
     fun update(w: LivingWorld,v: Viewport,now: Long) {
-        if (now-stamp<125000000 && v==view && w.id==worldId) return
+        if (now-stamp<(if(v.mode==3) 500000000L else 125000000L) && v==view && w.id==worldId) return
         val scale = width*v.zoom
         mass.fill(0f)
         weighted.fill(0f)
         if (v.mode==3) {
             // Acceleration magnitude at cell centres, direct softened reference law.
-            for (j in 0 until height step 4) for (i in 0 until width step 4) {
-                val x = v.x+(i+2-width/2)/scale
-                val y = v.y+(j+2-height/2)/scale
+            val stride=if(w.packets.size>2000) 8 else 4
+            for (j in 0 until height step stride) for (i in 0 until width step stride) {
+                val x = v.x+(i+stride/2-width/2)/scale
+                val y = v.y+(j+stride/2-height/2)/scale
                 var ax = .0
                 var ay = .0
                 for (p in w.packets) {
@@ -44,7 +45,7 @@ internal class SkyField {
                     ay += f*dy
                 }
                 val g = (hypot(ax,ay)*G0*w.gravity/.04).toFloat()
-                for (a in j..j+3) for (b in i..i+3) mass[a*width+b]=g
+                for (a in j until j+stride) for (b in i until i+stride) mass[a*width+b]=g
             }
         } else for (p in w.packets) {
             val x = (p.x-v.x)*scale+width/2

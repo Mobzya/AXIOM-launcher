@@ -316,8 +316,9 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
     ) {
         val searching = mode == AxiomMode.SEARCH
         val suggestionLimit = (maxHeight * .44f).coerceAtMost(350.dp)
-        val restTop = (maxHeight - 57.dp) / 2f
-        val activeTop = (maxHeight * .115f).coerceAtLeast(25.dp)
+        val compactHome = maxHeight < 520.dp
+        val restTop = (maxHeight - if(compactHome) 162.dp else 196.dp).coerceAtLeast(90.dp)
+        val activeTop = (maxHeight * .115f).coerceAtLeast(78.dp)
         val dockTop by animateDpAsState(
             targetValue = if (searching) activeTop else restTop,
             animationSpec = spring(
@@ -397,7 +398,7 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
             }
         }
 
-        if (!observatoryOpen && (mode == AxiomMode.HOME || mode == AxiomMode.SEARCH)) {
+        if (searching && !observatoryOpen) {
             TerminalCorner(
                 modifier = Modifier.align(Alignment.TopStart)
                     .padding(top = 11.dp, start = 19.dp),
@@ -421,22 +422,14 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
         }
 
         if (mode == AxiomMode.HOME && !observatoryOpen) {
-            Box(Modifier.align(Alignment.BottomEnd)
-                .padding(end = 22.dp,bottom = 30.dp)
-                .size(54.dp).clip(RoundedCornerShape(18.dp))
-                .background(Brush.linearGradient(listOf(
-                    Color(0xff527d99).copy(alpha = .48f),
-                    AX_TILE,
-                    Color(0xff746096).copy(alpha = .42f)
-                )))
-                .border(1.dp,AX_BORDER,RoundedCornerShape(18.dp))
-                .clickable { observatoryOpen = true }
-                .semantics {
-                    contentDescription = "Открыть обсерваторию"
-                },
-                contentAlignment = Alignment.Center) {
-                Text("✦",color=AX_WHITE,fontSize=24.sp)
-            }
+            if(!compactHome) LivingHomeHeader(world,Modifier.align(Alignment.TopStart).padding(start=27.dp,top=30.dp))
+            HomeNavigation(Modifier.align(Alignment.BottomCenter).padding(horizontal=24.dp)
+                .padding(bottom=if(compactHome) 12.dp else 28.dp),
+                onApps=::atlas,onCosmos={observatoryOpen=true},onTerminal={
+                    terminalInitial="";mode=AxiomMode.TERMINAL
+                })
+            if(!compactHome) Text(world.stats.name,color=AX_GRAY,fontSize=10.sp,
+                modifier=Modifier.align(Alignment.BottomCenter).padding(bottom=113.dp))
         }
         if (mode == AxiomMode.HOME && observatoryOpen) {
             UniverseControlPanel(world,sky) { observatoryOpen=false }

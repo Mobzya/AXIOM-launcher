@@ -13,7 +13,8 @@ internal data class Readings(
     val cost: Float = 0f, val tps: Float = 0f, val backlog: Double = .0,
     val dropped: Double = .0, val live: Boolean = false, val saved: Long = 0,
     val balance: Double = .0, val radiated: Double = .0, val angular: Double = .0,
-    val objects: List<ObjectInfo> = emptyList(), val created: Long = 0, val bytes: Long = 0
+    val objects: List<ObjectInfo> = emptyList(), val created: Long = 0, val bytes: Long = 0,
+    val civilization: CivilizationReading = CivilizationReading(), val lifeEnabled: Boolean = true
 )
 
 internal class UniverseSession(dir: File) {
@@ -98,7 +99,7 @@ internal class UniverseSession(dir: File) {
             w.speed.toFloat(),w.gravity.toFloat(),w.history.toList(),cost,
             if (w.speed==.0) 0f else tps,clock.backlog,clock.dropped,w.live,w.saved,
             energy()+w.emitted-w.work-w.initialEnergy,w.emitted,
-            w.packets.sumOf { it.mass*(it.x*it.vy-it.y*it.vx) },w.inspect(),w.created,store.size(w.id))
+            w.packets.sumOf { it.mass*(it.x*it.vy-it.y*it.vx) },w.inspect(),w.created,store.size(w.id),w.civilization.reading,w.lifeEnabled)
     }
 
     private fun rememberTick() {
@@ -182,6 +183,11 @@ internal class UniverseSession(dir: File) {
         save()
     }
     fun live() = command { w.live = !w.live; rememberTick(); dirty = true; save() }
+    fun toggleLife() = command {
+        w.lifeEnabled = !w.lifeEnabled
+        w.record(if(w.lifeEnabled) "Эволюция жизни включена" else "Эволюция жизни приостановлена")
+        rememberTick(); dirty=true; save()
+    }
     fun checkpoint() = command { dirty = true; save() }
     fun switch(id: String? = null) = command {
         val next = if (id==null) genesis(java.security.SecureRandom().nextLong()) else store.load(id)

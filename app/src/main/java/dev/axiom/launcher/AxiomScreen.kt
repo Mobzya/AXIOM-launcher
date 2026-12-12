@@ -196,8 +196,8 @@ internal fun AxiomScreen(resumeVersion: Int, meter: FrameMeter) {
     LaunchedEffect(world,lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
-                while(true) { delay(15_000);withContext(Dispatchers.IO){world.saveWorld()} }
-            } finally { withContext(kotlinx.coroutines.NonCancellable+Dispatchers.IO){world.saveWorld()} }
+                while(true) { delay(25_000);withContext(Dispatchers.IO){world.autoSaveWorld()} }
+            } finally { withContext(kotlinx.coroutines.NonCancellable+Dispatchers.IO){world.autoSaveWorld()} }
         }
     }
     LaunchedEffect(world,world.hourlyScenes,lifecycle) {

@@ -17,8 +17,17 @@ class ObservatoryUiTest {
     private val store get()=ObservatoryStore(java.io.File(instrumentation.targetContext.filesDir,"observatory-worlds"))
     private fun visible(text:String)=device.wait(Until.hasObject(By.text(text)),20_000)
     private fun click(text:String) {
-        assertTrue("Missing UI: $text",visible(text))
-        device.findObject(By.text(text)).click()
+        device.wait(Until.hasObject(By.text(text)),2500)
+        for(i in 0..3) {
+            val node=device.findObject(By.text(text)) ?: device.findObject(By.desc(text))
+            if(node!=null){node.click();return}
+            if(i<3) {
+                device.swipe(device.displayWidth/2,device.displayHeight*4/5,device.displayWidth/2,device.displayHeight*2/5,22)
+                android.os.SystemClock.sleep(350)
+            }
+        }
+        snapshot("missing-control")
+        assertTrue("Missing UI: $text",false)
     }
     private fun snapshot(name:String) {
         val dir="/sdcard/Download/axiom-ui"

@@ -131,6 +131,8 @@ internal class CosmicWorld(
     private var viewportReady=false
     private var nextCausalCheck=1f
     private var canSave=true
+    var appearancePreset by mutableStateOf(initialPreset);private set
+    fun selectAppearance(value:CosmicPreset){appearancePreset=value}
     var preset by mutableStateOf(initialPreset)
         private set
     // The old cosmetic/bonded matter field remains for older API compatibility.
@@ -257,7 +259,7 @@ internal class CosmicWorld(
     private var accumulator = 0.0
     var automaticEvents by mutableStateOf(!continuous)
         private set
-    var showTrails by mutableStateOf(true)
+    var showTrails by mutableStateOf(!continuous)
         private set
     var showVectors by mutableStateOf(false)
         private set
@@ -301,7 +303,7 @@ internal class CosmicWorld(
 
     private fun observeWorld(h: Float) {
         observationTimer += h
-        if (observationTimer < .12f) return
+        if (observationTimer < (if(continuous) .40f else .12f)) return
         observationTimer = 0f
         val current = sand.summarizeBodies(bodies)
         if (learningEnabled && observationBefore.isNotEmpty()) {
@@ -319,7 +321,7 @@ internal class CosmicWorld(
             sand.externalFrontEnergy)
         if (showTrails) trails = current.associate { body ->
             body.id to ((trails[body.id] ?: emptyList()) +
-                OrbitPoint(body.x,body.y)).takeLast(160)
+                OrbitPoint(body.x,body.y)).takeLast(if(continuous)48 else 160)
         }
     }
     private var physicsFrameNumber = 0L
@@ -414,7 +416,7 @@ internal class CosmicWorld(
         clockWall:Boolean=clockWallsEnabled,accent:Boolean=matchSceneAccent,
         quantumOn:Boolean=quantumEnabled,coupling:Float=quantumCoupling,
         decoherence:Float=quantumDephasing,thermalBalance:Boolean=radiativeClimate) {
-        rareCatastrophes=rare;catastropheRate=rate;hourlyScenes=hourly && !continuous
+        rareCatastrophes=rare;catastropheRate=rate;hourlyScenes=hourly
         scenePool=pool.ifEmpty {setOf(preset)};clockWallsEnabled=clockWall;matchSceneAccent=accent
         quantumEnabled=quantumOn;radiativeClimate=thermalBalance
         if(coupling.isFinite())quantumCoupling=coupling.coerceIn(.1f,3f)
@@ -441,7 +443,13 @@ internal class CosmicWorld(
     fun superposeQuantum(){quantum.resetSuperposition();quantumReading=quantum.reading}
     @Synchronized
     fun checkSceneHour(bucket:Long):Boolean {
-        if(continuous)return false
+        if(continuous) {
+            if(!hourlyScenes)return false
+            val choices=scenePool.sortedBy{it.ordinal}.ifEmpty{CosmicPreset.entries}
+            val next=choices[Math.floorMod(bucket,choices.size.toLong()).toInt()]
+            if(appearancePreset==next)return false
+            appearancePreset=next;return true
+        }
         val decision=hourCycle.check(bucket,preset,scenePool.toList().sortedBy {it.ordinal},hourlyScenes) ?: return false
         val paused=timeScale==0f
         loadPreset(decision.preset)
@@ -509,7 +517,7 @@ internal class CosmicWorld(
             spawnStreamWave();meteorWaves--;nextMeteorWave=elapsed+.85f
         }
         lifeTimer+=h
-        if(lifeTimer>=.05f) {
+        if(lifeTimer >= (if(continuous) .15f else .05f)) {
             val duration=lifeTimer;lifeTimer=0f
             if (!continuous && !radiativeClimate && civilizationConfig.mode == LifeMode.OFF) return
             var latest=sand.summarizeBodies(bodies)
@@ -528,7 +536,7 @@ internal class CosmicWorld(
                 if(learningEnabled && learning.samples>=24)learning.gravity.toFloat().coerceIn(.25f,2.2f) else 1f,
                 shielded,civilizationConfig,learningEnabled,
                 if(wallsEnabled || continuous)viewport.screenBounds() else SpaceBounds(-2f,-2f,3f,3f),
-                if((wallsEnabled || continuous) && clockWallsEnabled)clockObstacle else null,bounce=wallsEnabled,openBoundary=continuous)
+                if((wallsEnabled || continuous) && clockWallsEnabled)clockObstacle else null,bounce=wallsEnabled,openBoundary=continuous && !wallsEnabled)
             for(bomb in detonations)sand.disruptBody(bomb.bodyId,bomb.energy)
             if(detonations.isNotEmpty())bodies=sand.summarizeBodies(bodies)
             civilization=ecosystem.reading
@@ -635,7 +643,7 @@ internal class CosmicWorld(
                 val saved=store!!.open()
                 if(saved!=null)restoreWorld(saved) else saveWorld()
             } catch(e:Exception) {canSave=false;saveMessage="Не удалось открыть сохранение: ${e.message}. Старый файл не изменён."}
-            archiveIds=store!!.archiveIds().filter {it!=worldId}
+            archiveIds=emptyList()
         }
     }
     @Synchronized
@@ -644,7 +652,7 @@ internal class CosmicWorld(
         // Existing matter is retained. A lower limit only restricts new creation.
     }
     @Synchronized
-    fun updateWalls(enabled: Boolean) {wallsEnabled=enabled && !continuous}
+    fun updateWalls(enabled: Boolean) {wallsEnabled=enabled}
 
     var lastEncounter by mutableStateOf("none")
         private set
@@ -1344,7 +1352,7 @@ internal class CosmicWorld(
      */
     @Synchronized
     fun rewind(seconds: Int = 3): Boolean {
-        if (replayBuffer.isEmpty() || particleReplay.isEmpty()) return false
+        if (continuous || replayBuffer.isEmpty() || particleReplay.isEmpty()) return false
         val target = elapsed-seconds.coerceIn(0,8)
         val index = replayMeta.indexOfLast { it.time <= target }.coerceAtLeast(0)
         val snapshot = replayBuffer.elementAt(index)
@@ -1506,7 +1514,7 @@ internal class CosmicWorld(
         if(!canSave)return false
         return try {
             disk.save(ObservatorySnapshot(worldId,worldSeed,elapsed,timeScale,idSequence,eventSerial,sand.snapshot(),bodies,ecosystem.snapshot(),quantum.snapshot(),episode,radiationDose.toMap(),doseSerial,exposedBodies.toSet(),eventHistory,escapedMass,escapedHeat,gravity,learner.snapshot(),stellarFuel.toMap(),worldRandom.state,lifeRandom.state,quantumRandom.state,meteorWaves,nextMeteorWave,nextCausalCheck,compactMergers,compactMergerCount,accretionLight,thermalFronts,discovery.state))
-            archiveIds=disk.archiveIds().filter {it!=worldId};saveMessage="Мир сохранён";true
+            archiveIds=emptyList();saveMessage="Мир сохранён";true
         } catch(e:Exception){saveMessage="Ошибка сохранения: ${e.message}";false}
     }
     private fun restoreWorld(s:ObservatorySnapshot) {
@@ -1590,7 +1598,7 @@ internal class CosmicWorld(
         val prior = bodies
         sand.step(h,gravity,episode,wallsEnabled,viewport.screenBounds(),
             if(clockWallsEnabled)clockObstacle else null,clockOnly=continuous)
-        if(continuous && viewportReady) {
+        if(continuous && viewportReady && !wallsEnabled) {
             val lost=sand.escape(viewport.screenBounds(0f))
             if(lost.first>0){escapedMass+=lost.first;escapedHeat+=lost.second;bodies=sand.summarizeBodies(bodies)}
         }
@@ -1619,6 +1627,7 @@ internal class CosmicWorld(
             current = sand.mergeCaptureLabels(current + newborns)
             bodies = sand.summarizeBodies(current)
         }
+        if(!continuous){
         replayTimer += h
         val heavy = sand.grains.size >= 1800
         val snapshotInterval = if (heavy) 1f else .25f
@@ -1634,6 +1643,7 @@ internal class CosmicWorld(
             }
             if (particleReplay.size > historyCapacity) particleReplay.removeFirst()
             replayTimer = 0f
+        }
         }
         observeWorld(h)
     }
